@@ -18,6 +18,7 @@ import type { Env } from '../config/env.js';
 import type { User } from '../users/entities/user.entity.js';
 import { UsersService } from '../users/users.service.js';
 import type { AccessTokenPayload, AuthTokens } from './auth.types.js';
+import { EmailVerificationService } from './email-verification.service.js';
 import { RefreshToken } from './entities/refresh-token.entity.js';
 
 const UUID_RE =
@@ -42,6 +43,7 @@ export class AuthService {
     private readonly config: ConfigService<Env, true>,
     @InjectRepository(RefreshToken)
     private readonly refreshTokens: Repository<RefreshToken>,
+    private readonly emailVerification: EmailVerificationService,
   ) {}
 
   async register(email: string, password: string, client: ClientInfo) {
@@ -49,8 +51,13 @@ export class AuthService {
       throw new ConflictException('This email is already registered');
     }
     const passwordHash = await argon2.hash(password);
-    const user = await this.users
-      .create(email, passwordHash)
+    // The confirmation email is queued in the same transaction: no account without its link
+    const user = await this.db
+      .transaction(async tx => {
+        const created = await this.users.create(email, passwordHash, tx);
+        await this.emailVerification.issue(tx, created.id);
+        return created;
+      })
       .catch((error: unknown) => {
         // Гонка двух одновременных регистраций: unique_violation
         if ((error as { code?: string }).code === '23505') {

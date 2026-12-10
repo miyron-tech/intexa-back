@@ -21,3 +21,6 @@ export class TopUpDto {
   @IsInt() @Min(1) @Max(10000000) credits: number;
   @IsString() @MinLength(3) @MaxLength(500) note: string;
 }
+export class CloseAccountDto {
+  @IsString() @MinLength(5, { message: 'Write the reason for closing this account' }) @MaxLength(1000) reason: string;
+}

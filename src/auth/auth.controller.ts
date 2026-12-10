@@ -12,7 +12,9 @@ import { Throttle } from '@nestjs/throttler';
 import { toUserResponse } from '../users/user.response.js';
 import { UsersService } from '../users/users.service.js';
 import { PasswordResetService } from './password-reset.service.js';
-import { ForgotPasswordDto, ResetPasswordDto } from './dto/credentials.dto.js';
+import { ChangeEmailDto, EmailTokenDto, ForgotPasswordDto, ResetPasswordDto } from './dto/credentials.dto.js';
+import { EmailChangeService } from './email-change.service.js';
+import { EmailVerificationService } from './email-verification.service.js';
 import { AuthService } from './auth.service.js';
 import type { AccessTokenPayload } from './auth.types.js';
 import { CurrentUser } from './decorators/current-user.decorator.js';
@@ -28,6 +30,8 @@ export class AuthController {
   constructor(
     private readonly auth: AuthService,
     private readonly passwordReset: PasswordResetService,
+    private readonly emailVerification: EmailVerificationService,
+    private readonly emailChange: EmailChangeService,
     private readonly users: UsersService,
   ) {}
 
@@ -42,6 +46,31 @@ export class AuthController {
   @Post('reset-password')
   @HttpCode(HttpStatus.OK)
   resetPassword(@Body() dto: ResetPasswordDto) { return this.passwordReset.reset(dto.token, dto.password); }
+
+  /** Token alone is enough: the link may be opened on a device where the user is not signed in. */
+  @Public()
+  @Throttle(AUTH_THROTTLE)
+  @Post('verify-email')
+  @HttpCode(HttpStatus.OK)
+  verifyEmail(@Body() dto: EmailTokenDto) { return this.emailVerification.verify(dto.token); }
+
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('resend-verification')
+  @HttpCode(HttpStatus.OK)
+  resendVerification(@CurrentUser() current: AccessTokenPayload) { return this.emailVerification.resend(current.sub); }
+
+  @Throttle(AUTH_THROTTLE)
+  @Post('change-email')
+  @HttpCode(HttpStatus.OK)
+  changeEmail(@CurrentUser() current: AccessTokenPayload, @Body() dto: ChangeEmailDto) {
+    return this.emailChange.request(current.sub, dto.newEmail, dto.password);
+  }
+
+  @Public()
+  @Throttle(AUTH_THROTTLE)
+  @Post('confirm-email-change')
+  @HttpCode(HttpStatus.OK)
+  confirmEmailChange(@Body() dto: EmailTokenDto) { return this.emailChange.confirm(dto.token); }
 
   @Public()
   @Throttle(AUTH_THROTTLE)

@@ -92,8 +92,7 @@ export class JobRunnerService implements OnApplicationBootstrap {
 
     try {
       if (job.service === 'character_swap') {
-        if(!this.characterSwap) throw new Error('Character replacement is not connected');
-        await this.characterSwap.run(job);
+        throw new Error('Character replacement is unavailable');
       } else if (service!.kind === 'text') {
         await this.runContent(job);
       } else if (service!.kind === 'video') {
@@ -233,7 +232,8 @@ export class JobRunnerService implements OnApplicationBootstrap {
   // --- Видео ---------------------------------------------------------------
 
   private async runVideo(job: GenerationJob, service: ServiceDefinition): Promise<void> {
-    const option=service.videoModels?.find(m=>m.id===job.params.videoModel) ?? service.videoModels![0];
+    const option=service.videoModels?.find(m=>m.id===(job.params.videoModel ?? service.videoModels?.[0]?.id));
+    if (!option || job.params.voiceReference) throw new Error('This video model is no longer available');
     const duration=Number(job.params.duration ?? option.durations[0]);
     const parts=planVideo(duration,option.durations);
     if(parts.length>1 && !this.continuation)throw new Error('Video assembly is unavailable');

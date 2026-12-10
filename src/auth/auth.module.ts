@@ -7,6 +7,8 @@ import type { Env } from '../config/env.js';
 import { UsersModule } from '../users/users.module.js';
 import { AuthController } from './auth.controller.js';
 import { PasswordResetService } from './password-reset.service.js';
+import { EmailChangeService } from './email-change.service.js';
+import { EmailVerificationService } from './email-verification.service.js';
 import { AuthService } from './auth.service.js';
 import { RefreshToken } from './entities/refresh-token.entity.js';
 import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
@@ -28,6 +30,8 @@ import { JwtAuthGuard } from './guards/jwt-auth.guard.js';
   providers: [
     AuthService,
     PasswordResetService,
+    EmailVerificationService,
+    EmailChangeService,
     // Все эндпоинты закрыты по умолчанию, открытые помечаются @Public()
     { provide: APP_GUARD, useClass: JwtAuthGuard },
   ],

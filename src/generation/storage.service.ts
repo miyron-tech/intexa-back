@@ -38,6 +38,12 @@ export class StorageService {
     return createReadStream(this.absolute(relative));
   }
 
+  /** Every file of an account (uploads and results), when it is closed */
+  async removeUser(userId: string): Promise<void> {
+    if (!/^[0-9a-f-]{36}$/i.test(userId)) throw new Error('Invalid user id');
+    await rm(join(this.root, userId), { recursive: true, force: true });
+  }
+
   async removeJob(userId: string, jobId: string): Promise<void> {
     await rm(join(this.root, userId, jobId), { recursive: true, force: true });
   }

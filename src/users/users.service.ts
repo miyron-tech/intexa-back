@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { type EntityManager, Repository } from 'typeorm';
 import { User } from './entities/user.entity.js';
 
 @Injectable()
@@ -26,7 +26,14 @@ export class UsersService {
     return this.users.existsBy({ email });
   }
 
-  create(email: string, passwordHash: string): Promise<User> {
-    return this.users.save(this.users.create({ email, passwordHash }));
+  /** Starter credits come from the free Explorer plan, editable in the admin panel. They carry no paid value. */
+  async create(email: string, passwordHash: string, manager?: EntityManager): Promise<User> {
+    const users = manager?.getRepository(User) ?? this.users;
+    const [starter] = await users.query<{ credits: number }[]>(
+      "SELECT credits FROM plans WHERE id='explorer' AND monthly_cents=0",
+    );
+    return users.save(
+      users.create({ email, passwordHash, creditBalance: starter?.credits ?? 0 }),
+    );
   }
 }

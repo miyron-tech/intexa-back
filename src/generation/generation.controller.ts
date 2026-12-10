@@ -4,7 +4,9 @@ import { ExtendVideoDto } from './dto/extend-video.dto.js';
 import { VideoContinuationService } from './video-continuation.service.js';
 import { createHash } from 'node:crypto';
 import { BillingService } from './billing.service.js';
-import { publicService, quoteCredits } from './credit-pricing.js';
+import { IMAGE_CREDITS, publicService, quoteCredits, VIDEO_CREDITS } from './credit-pricing.js';
+import { SWAP_RATES } from './character-swap.service.js';
+import { Public } from '../auth/decorators/public.decorator.js';
 import {
   BadRequestException,
   Body,
@@ -70,9 +72,14 @@ export class GenerationController {
     @Optional() private readonly voice?: VoiceReferenceService,
   ) {}
 
+  @Public() @Get('pricing')
+  pricing() {
+    return { imageCredits: IMAGE_CREDITS, videoCreditsPerSecond: VIDEO_CREDITS };
+  }
+
   @Get('catalog')
   catalog() {
-    return { services: SERVICES.map(service=>({...publicService(service),...(service.id==='video_ad'?{voiceReferenceConfigured:this.voice?.enabled ?? false,voiceReferenceReady:this.voice?.ready ?? false}:{})})) };
+    return { services: SERVICES.map(service=>({...publicService(service),...(service.id==='video_ad'?{voiceReferenceConfigured:false,voiceReferenceReady:false}:{})})) };
   }
 
   @Get('jobs')
@@ -174,10 +181,7 @@ export class GenerationController {
       if (previous.requestHash !== hash) throw new BadRequestException('Request already used. Reload the page.');
       return toJobResponse(previous);
     }
-    if(dto.voiceReference && (service.id!=='video_ad' || dto.videoModel==='premium'))throw new BadRequestException('Voice references are available with Draft and Standard video quality');
-    if(dto.voiceReference && !this.voice?.enabled)throw new BadRequestException('Voice-reference generation is not connected yet');
-    if(dto.voiceReference && !this.voice?.ready)throw new BadRequestException('Voice-reference generation is awaiting model activation. No credits have been charged.');
-    const voice=dto.voiceReference ? await this.voice!.prepare(dto.voiceReference) : undefined;
+    if (dto.voiceReference) throw new BadRequestException('Voice references are unavailable');
     const prepared = await Promise.all(
       inputs.map((input) => this.images.prepareInput(input)),
     );
@@ -200,7 +204,6 @@ export class GenerationController {
           videoModel: dto.videoModel ?? null,
           duration: dto.duration ?? null,
           inputs: prepared,
-          ...(voice ? {voiceReference:voice.dataUrl,voiceDuration:voice.duration,hasVoiceReference:true} : {}),
         },
       });
 

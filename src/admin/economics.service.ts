@@ -38,7 +38,10 @@ export class EconomicsService {
 
   async user(id: string, page: number) {
     const [user] = await this.db.query(
-      `SELECT id,email,role,credit_balance AS "creditBalance",credit_value_usd::float8 AS "unspentValueUsd",created_at AS "createdAt" FROM users WHERE id=$1`,
+      `SELECT u.id,u.email,u.role,u.credit_balance AS "creditBalance",u.credit_value_usd::float8 AS "unspentValueUsd",u.created_at AS "createdAt",
+        CASE WHEN c.id IS NULL THEN NULL ELSE jsonb_build_object('closedAt',c.created_at,'closedBy',c.closed_by,'adminEmail',a.email,'reason',c.reason,
+          'unusedCredits',c.unused_credits,'refundCents',c.refund_cents,'refundStatus',c.refund_status,'refundDueBy',c.refund_due_by) END AS closure
+       FROM users u LEFT JOIN account_closures c ON c.user_id=u.id LEFT JOIN users a ON a.id=c.admin_id WHERE u.id=$1`,
       [id],
     );
     if (!user) throw new NotFoundException('User not found');

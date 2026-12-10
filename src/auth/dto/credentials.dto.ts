@@ -44,3 +44,14 @@ export class ResetPasswordDto {
   @IsString() @MinLength(8) @MaxLength(128)
   @Matches(/[A-Za-zА-Яа-яЁё]/) @Matches(/\d/) password: string;
 }
+export class EmailTokenDto {
+  @IsString() @Matches(/^[A-Za-z0-9_-]{43}$/) token: string;
+}
+export class ChangeEmailDto {
+  @Transform(normalizeEmail)
+  @IsEmail({}, { message: 'Enter a valid email address' })
+  @MaxLength(320)
+  newEmail: string;
+
+  @IsString() @MinLength(1) @MaxLength(128) password: string;
+}

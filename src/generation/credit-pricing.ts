@@ -7,8 +7,6 @@ export const PRICING_VERSION = 'credits-2026-09-v1';
 export const IMAGE_CREDITS = 10;
 export const CONTENT_CREDITS = 5;
 export const VIDEO_CREDITS: Record<string, number> = {
-  draft: 10,
-  standard: 20,
   premium: 25,
 };
 

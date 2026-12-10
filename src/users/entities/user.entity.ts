@@ -30,6 +30,9 @@ export class User {
   @Column({ name: 'credit_balance', type: 'integer', default: 0 })
   creditBalance: number;
 
+  @Column({ name: 'email_verified_at', type: 'timestamptz', nullable: true })
+  emailVerifiedAt: Date | null;
+
   @OneToMany('RefreshToken', (token: RefreshToken) => token.user)
   refreshTokens: RefreshToken[];
 

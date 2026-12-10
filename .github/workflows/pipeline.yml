@@ -46,10 +46,14 @@ jobs:
           node test/content.integration.mjs
           node test/output-size.integration.mjs
           node test/deployment-gate.integration.mjs
+          node test/account-email.integration.mjs
+          node test/billing-email.integration.mjs
+          node test/account-closure.integration.mjs
       - name: Deployment orchestration checks
         run: |
           bash -n .github/scripts/deploy-production.sh .github/scripts/deploy-from-ci.sh
           python3 .github/scripts/test-deployment.py
+          python3 .github/scripts/test-deploy-secrets.py
   deploy:
     needs: checks
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'

@@ -95,6 +95,13 @@ export class BillingService {
           'UPDATE users SET credit_balance=credit_balance+$2, credit_value_usd=credit_value_usd+$3 WHERE id=$1',
           [job.userId, job.creditsReserved, job.reservedValueUsd],
         );
+        // Tell the customer which generation failed and how many credits came back
+        if (job.creditsReserved > 0) await tx.query(
+          `INSERT INTO email_outbox(kind,user_id,payload)
+           SELECT 'credits_refunded',id,jsonb_build_object('jobId',$2::text,'credits',$3::int,'balanceAfter',credit_balance)
+           FROM users WHERE id=$1 ON CONFLICT DO NOTHING`,
+          [job.userId, job.id, job.creditsReserved],
+        );
       }
       await repo.update(jobId, {
         status: succeeded ? 'succeeded' : 'failed',

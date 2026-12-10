@@ -16,7 +16,7 @@ const LEASE = '2 minutes';
 const TIMEOUT_MS = 8_000;
 const TIME_ZONE = 'Europe/Vilnius';
 
-type Event = 'registration' | 'payment' | 'order_email_failed';
+type Event = 'registration' | 'payment' | 'order_email_failed' | 'account_closed' | 'payment_after_closure';
 
 interface OutboxRow {
   id: string;
@@ -27,7 +27,7 @@ interface OutboxRow {
 
 /** Queues an event outside a DB trigger (e.g. from the mail worker). */
 export async function enqueueTelegram(
-  db: DataSource,
+  db: Pick<DataSource, 'query'>,
   event: Event,
   payload: Record<string, unknown>,
 ): Promise<void> {
@@ -76,6 +76,28 @@ function lines(event: Event, p: Record<string, any>): string[] {
         p.final
           ? `Попытки исчерпаны (${p.attempts}). Отправьте подтверждение вручную с support@intexa-ai.com — это обязательно по закону.`
           : `Попытка ${p.attempts}, повторим автоматически.`,
+      ];
+    case 'account_closed':
+      return [
+        p.refundCents > 0 ? '🗑 Аккаунт закрыт — нужен возврат на карту' : '🗑 Аккаунт закрыт, возврат не требуется',
+        `Закрытие: ${p.closureId}`,
+        p.closedBy === 'admin' ? `Закрыл админ: ${p.adminEmail ?? p.adminId}` : 'Закрыл сам клиент',
+        ...(p.reason ? [`Причина: ${String(p.reason).slice(0, 500)}`] : []),
+        `Неиспользованные кредиты: ${num(p.unusedCredits)}`,
+        ...(p.refundCents > 0
+          ? [
+              `Вернуть: ${usd(p.refundCents)} до ${when(p.refundDueBy)}`,
+              `Платежи Wemopay: ${p.providerPaymentIds?.length ? p.providerPaymentIds.join(', ') : 'нет — оплата была через поддержку'}`,
+            ]
+          : []),
+        `Время: ${when(p.at)}`,
+      ];
+    case 'payment_after_closure':
+      return [
+        '🚨 Оплата пришла после закрытия аккаунта — кредиты не начислены, верните деньги',
+        `Платёж Wemopay: ${p.providerId}`,
+        `Пакет: ${p.plan} · ${usd(p.amountCents)}`,
+        `Время: ${when(p.at)}`,
       ];
   }
 }

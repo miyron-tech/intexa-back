@@ -64,7 +64,7 @@ const num = (value: number) => value.toLocaleString('en-US');
 
 const shell = (preheader: string, inner: string) => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light only"><meta name="supported-color-schemes" content="light">
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400&display=swap" rel="stylesheet">
-<style>body{margin:0;padding:0;background:${C.paper}}a{color:${C.ink}}@media (max-width:620px){.px{padding-left:22px!important;padding-right:22px!important}.h1{font-size:38px!important;line-height:1.08!important}.stack{display:block!important;width:100%!important}.stack-gap{padding-top:10px!important}.big{font-size:40px!important}}</style></head>
+<style>body{margin:0;padding:0;background:${C.paper}}a{color:${C.ink}}@media (max-width:620px){.px{padding-left:22px!important;padding-right:22px!important}.h1{font-size:38px!important;line-height:1.08!important}.stack{display:block!important;width:100%!important}.stack-gap{padding-top:10px!important}.big{font-size:40px!important}.fact-k,.fact-v{display:block!important;width:auto!important;text-align:left!important}.fact-k{padding-bottom:0!important}.fact-v{padding-top:2px!important;border-top:0!important}}</style></head>
 <body style="margin:0;padding:0;background:${C.paper};">
 <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">${preheader}&#8199;&#65279;&#847;&#8199;&#65279;&#847;&#8199;&#65279;&#847;</div>
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:${C.paper};"><tr><td align="center" style="padding:28px 12px 40px;">
@@ -281,21 +281,380 @@ ${textFooter(d.site)}`;
   };
 }
 
-export function passwordEmail(d: { site: string; email: string; resetUrl?: string }): RenderedEmail {
-  const reset = Boolean(d.resetUrl);
-  const title = reset ? 'Reset your password.' : 'Password updated.';
-  const message = reset
-    ? `We received a request to reset the password for ${esc(d.email)}. Choose a new password using the button below. This link expires in 30 minutes and can only be used once.`
-    : `The password for ${esc(d.email)} has been changed. Your previous sessions have been signed out. You can now sign in with your new password.`;
-  const href = d.resetUrl ?? `${d.site}/login`;
-  const note = reset ? 'If you did not request this, you can ignore this email. Your password will stay unchanged.' : `If you did not make this change, reset your password immediately and contact ${company.email}.`;
-  return {
-    subject: reset ? 'Reset your intexa-ai.com password' : 'Your intexa-ai.com password was changed',
-    html: shell(title, `${topBar(esc(d.site), 'Account security')}<tr><td class="px" style="padding:44px 36px 36px;">
-      ${kicker('Your creative space')}<h1 class="h1" style="margin:0 0 22px;font-family:${F};font-size:48px;line-height:1.04;font-weight:500;letter-spacing:-2.6px;color:${C.ink};">${title}</h1>
-      ${p(message)}${button(esc(href), reset ? 'Choose a new password' : 'Sign in')}
-      <div style="height:28px"></div>${muted(note)}${muted(`If the button does not work, open this link:<br><a href="${esc(href)}" style="word-break:break-all;color:${C.muted};">${esc(href)}</a>`)}</td></tr>
-      ${footer(esc(d.site), 'A security notification for your intexa-ai.com account.')}`),
-    text: `${title}\n\n${message}\n\n${href}\n\n${note}\n\n${textFooter(d.site)}`,
-  };
+// ── Account and billing notices ───────────────────────────────────────────────
+// One layout for every account, security and billing notice: headline, action, a facts card
+// (expiry, time of change…), an optional "wasn't you?" box, then the shared footer.
+
+const hl = (t: string) =>
+  `<span style="background:${C.lime};padding:0 6px;border-radius:6px;">${t}</span>`;
+
+const factsCard = (rows: [string, string][]) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#eceee5;border-radius:12px;"><tr><td style="padding:10px 24px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+${rows
+  .map(
+    ([k, v], i) =>
+      `<tr><td class="fact-k" valign="top" style="padding:12px 12px 12px 0;${i ? `border-top:1px solid ${C.line};` : ''}font-family:${M};font-size:10px;letter-spacing:.9px;line-height:1.9;color:${C.muted};text-transform:uppercase;white-space:nowrap;">${k}</td><td class="fact-v" align="right" style="padding:12px 0;${i ? `border-top:1px solid ${C.line};` : ''}font-family:${F};font-size:14px;font-weight:600;line-height:1.5;color:${C.ink};word-break:break-word;">${v}</td></tr>`,
+  )
+  .join('')}
+</table></td></tr></table>`;
+
+const alertBox = (title: string, text: string) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border:1px dashed #c9cbbd;border-radius:12px;"><tr><td style="padding:20px 22px;">
+<div style="font-family:${F};font-size:15px;font-weight:600;letter-spacing:-.3px;color:${C.ink};margin-bottom:6px;">${title}</div>
+<div style="font-family:${F};font-size:13px;line-height:1.7;color:${C.muted};">${text}</div>
+</td></tr></table>`;
+
+/** HTML fragment → plain text for the text/plain part */
+const plain = (html: string) =>
+  html
+    .replace(/<br\s*\/?>/g, '\n')
+    .replace(/<a [^>]*href="([^"]+)"[^>]*>([^<]*)<\/a>/g, (_, href: string, label: string) =>
+      href.startsWith('mailto:') || href === label ? label : `${label} (${href})`,
+    )
+    .replace(/<[^>]+>/g, '')
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+
+interface AccountEmailParts {
+  site: string;
+  subject: string;
+  preheader: string;
+  label: string;
+  kicker: string;
+  /** HTML; may contain <br> and hl() */
+  title: string;
+  /** HTML paragraphs; interpolated values must be escaped */
+  intro: string[];
+  action?: { href: string; text: string };
+  facts: [string, string][];
+  alert?: { title: string; text: string };
+  notes?: string[];
+  reason: string;
+}
+
+function accountEmail(d: AccountEmailParts): RenderedEmail {
+  const site = esc(d.site);
+  const href = d.action && esc(d.action.href);
+  const html = shell(
+    esc(d.preheader),
+    `
+${topBar(site, d.label)}
+<tr><td class="px" style="padding:44px 36px 8px;">
+${kicker(d.kicker)}
+<h1 class="h1" style="margin:0 0 22px;font-family:${F};font-size:48px;line-height:1.04;font-weight:500;letter-spacing:-2.6px;color:${C.ink};">${d.title}</h1>
+${d.intro.map(p).join('')}
+${d.action ? `<div style="height:10px"></div>${button(href!, d.action.text)}` : ''}
+</td></tr>
+<tr><td class="px" style="padding:30px 36px 0;">${factsCard(d.facts)}</td></tr>
+${d.alert ? `<tr><td class="px" style="padding:16px 36px 0;">${alertBox(d.alert.title, d.alert.text)}</td></tr>` : ''}
+<tr><td class="px" style="padding:28px 36px 30px;">
+${(d.notes ?? []).map(muted).join('')}
+${d.action ? muted(`If the button does not work, open this link:<br><a href="${href}" style="word-break:break-all;color:${C.muted};">${href}</a>`) : ''}
+</td></tr>
+${footer(site, d.reason)}
+`,
+  );
+  const text = [
+    plain(d.title).replace(/\n/g, ' '),
+    ...d.intro.map(plain),
+    d.action && `${d.action.text}: ${d.action.href}`,
+    d.facts.map(([k, v]) => `${k}: ${plain(v)}`).join('\n'),
+    d.alert && `${d.alert.title}\n${plain(d.alert.text)}`,
+    ...(d.notes ?? []).map(plain),
+    textFooter(d.site),
+  ]
+    .filter(Boolean)
+    .join('\n\n');
+  return { subject: d.subject, html, text };
+}
+
+const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`;
+const b = (t: string) => `<b style="font-weight:600;">${esc(t)}</b>`;
+
+export interface LinkData {
+  site: string;
+  email: string;
+  url: string;
+  /** Formatted date and time the link stops working, e.g. "11 December 2026, 14:05 EET" */
+  expiresAt: string;
+}
+
+export function verificationEmail(d: LinkData & { ttlHours: number }): RenderedEmail {
+  return accountEmail({
+    site: d.site,
+    subject: 'Confirm your email for intexa-ai.com',
+    preheader: `Confirm your email address. The link is valid for ${plural(d.ttlHours, 'hour')}.`,
+    label: 'Confirm your email',
+    kicker: 'One last step',
+    title: `Confirm your<br>${hl('email.')}`,
+    intro: [
+      `Thanks for creating an intexa-ai.com account. Please confirm that ${b(d.email)} is your address, so we can keep your account secure and send you order receipts.`,
+    ],
+    action: { href: d.url, text: 'Confirm my email' },
+    facts: [
+      ['Link valid for', `${plural(d.ttlHours, 'hour')} · one use`],
+      ['Expires', esc(d.expiresAt)],
+    ],
+    notes: [
+      `Link expired? Sign in and request a new one on your <a href="${esc(d.site)}/dashboard/account" style="color:${C.muted};">account page</a>.`,
+      `Didn’t create this account? Ignore this email and the address won’t be confirmed, or write to ${mailLink(C.muted)}.`,
+    ],
+    reason: 'You receive this email because an account was created with this address.',
+  });
+}
+
+export function passwordResetEmail(d: LinkData & { ttlMinutes: number }): RenderedEmail {
+  return accountEmail({
+    site: d.site,
+    subject: 'Reset your intexa-ai.com password',
+    preheader: `Set a new password. The link is valid for ${plural(d.ttlMinutes, 'minute')}.`,
+    label: 'Account security',
+    kicker: 'Password reset',
+    title: `Reset your<br>${hl('password.')}`,
+    intro: [
+      `We received a request to reset the password for ${b(d.email)}. Use the button below to set a new password.`,
+    ],
+    action: { href: d.url, text: 'Set a new password' },
+    facts: [
+      ['Link valid for', `${plural(d.ttlMinutes, 'minute')} · one use`],
+      ['Expires', esc(d.expiresAt)],
+    ],
+    notes: [
+      `Link expired? Request a new one at <a href="${esc(d.site)}/forgot-password" style="color:${C.muted};">${esc(d.site)}/forgot-password</a>.`,
+      'Didn’t request this? Ignore this email. Your password stays unchanged.',
+    ],
+    reason: 'A security notification for your intexa-ai.com account.',
+  });
+}
+
+export function passwordChangedEmail(d: { site: string; email: string; changedAt: string }): RenderedEmail {
+  const site = esc(d.site);
+  return accountEmail({
+    site: d.site,
+    subject: 'Your intexa-ai.com password was changed',
+    preheader: `Your password was changed on ${d.changedAt}.`,
+    label: 'Account security',
+    kicker: 'Security notice',
+    title: 'Password<br>updated.',
+    intro: [
+      `The password for ${b(d.email)} was changed. For your safety, every device was signed out. Sign in again with your new password.`,
+    ],
+    action: { href: `${d.site}/login`, text: 'Sign in' },
+    facts: [
+      ['Account', esc(d.email)],
+      ['Changed at', esc(d.changedAt)],
+    ],
+    alert: {
+      title: 'Didn’t change your password?',
+      text: `Someone else may have access to your account. Reset your password right away at <a href="${site}/forgot-password" style="color:${C.ink};">${site}/forgot-password</a> and contact our support team at ${mailLink()}.`,
+    },
+    reason: 'A security notification for your intexa-ai.com account.',
+  });
+}
+
+export function emailChangeConfirmEmail(
+  d: LinkData & { oldEmail: string; ttlHours: number },
+): RenderedEmail {
+  return accountEmail({
+    site: d.site,
+    subject: 'Confirm your new email for intexa-ai.com',
+    preheader: `Confirm this address to finish the change. The link is valid for ${plural(d.ttlHours, 'hour')}.`,
+    label: 'Email change',
+    kicker: 'Confirm new address',
+    title: `Confirm your<br>${hl('new email.')}`,
+    intro: [
+      `You asked to change the email of your intexa-ai.com account from ${b(d.oldEmail)} to ${b(d.email)}. Confirm this address to finish the change.`,
+    ],
+    action: { href: d.url, text: 'Confirm new email' },
+    facts: [
+      ['New email', esc(d.email)],
+      ['Link valid for', `${plural(d.ttlHours, 'hour')} · one use`],
+      ['Expires', esc(d.expiresAt)],
+    ],
+    notes: [
+      'Until you confirm, you keep signing in with your current email.',
+      `Didn’t request this? Ignore this email: the account email stays unchanged. Questions? Write to ${mailLink(C.muted)}.`,
+    ],
+    reason: 'You receive this email because this address was entered as the new email of an intexa-ai.com account.',
+  });
+}
+
+export function emailChangeNoticeEmail(d: {
+  site: string;
+  oldEmail: string;
+  newEmail: string;
+  requestedAt: string;
+}): RenderedEmail {
+  const site = esc(d.site);
+  return accountEmail({
+    site: d.site,
+    subject: 'Email change requested for your intexa-ai.com account',
+    preheader: `A request to change your account email to ${d.newEmail}.`,
+    label: 'Account security',
+    kicker: 'Security notice',
+    title: 'Email change<br>requested.',
+    intro: [
+      `We received a request to change the email of your intexa-ai.com account from ${b(d.oldEmail)} to ${b(d.newEmail)}. We sent a confirmation link to the new address. The change takes effect only after it is confirmed.`,
+    ],
+    action: { href: `${d.site}/dashboard/account`, text: 'Review your account' },
+    facts: [
+      ['Current email', esc(d.oldEmail)],
+      ['New email', esc(d.newEmail)],
+      ['Requested at', esc(d.requestedAt)],
+    ],
+    alert: {
+      title: 'Wasn’t you?',
+      text: `Contact our support team right away at ${mailLink()} so we can protect your account. We also recommend that you <a href="${site}/forgot-password" style="color:${C.ink};">reset your password</a>.`,
+    },
+    reason: 'A security notification for your intexa-ai.com account.',
+  });
+}
+
+export interface PaymentFailedData {
+  site: string;
+  reference: string;
+  plan: string;
+  credits: number;
+  amount: string;
+  date: string;
+  /** Provider reason, or null for the generic one */
+  reason: string | null;
+  status: 'failed' | 'cancelled';
+  retryUrl: string;
+}
+
+export function paymentFailedEmail(d: PaymentFailedData): RenderedEmail {
+  const reason =
+    d.reason ??
+    (d.status === 'cancelled'
+      ? 'The payment was cancelled before it was completed.'
+      : 'The payment was declined by your bank or card issuer.');
+  return accountEmail({
+    site: d.site,
+    subject: `Payment not completed: ${d.plan}, ${d.amount}`,
+    preheader: `Your payment of ${d.amount} for ${d.plan} did not go through. You can try again in a minute.`,
+    label: 'Payment not completed',
+    kicker: `Payment ${d.reference}`,
+    title: `Payment didn’t<br>${hl('go through.')}`,
+    intro: [
+      `We couldn’t complete your payment for ${b(d.plan)}. You were not charged for this order and no credits were added. Your balance stays as it was.`,
+    ],
+    action: { href: d.retryUrl, text: 'Try the payment again' },
+    facts: [
+      ['Package', esc(d.plan)],
+      ['Credits', num(d.credits)],
+      ['Amount', esc(d.amount)],
+      ['Reason', esc(reason)],
+      ['Date', esc(d.date)],
+    ],
+    notes: [
+      'If it happens again, check the card details, try another card or ask your bank to allow the payment.',
+      `Need help? Write to ${mailLink(C.muted)} and mention payment ${esc(d.reference)}.`,
+    ],
+    reason: 'A billing notification for your intexa-ai.com account.',
+  });
+}
+
+export interface CreditsRefundedData {
+  site: string;
+  credits: number;
+  balance: number;
+  /** What was being generated, e.g. "Product photography · Studio" */
+  generation: string;
+  reference: string;
+  startedAt: string;
+  jobUrl: string;
+}
+
+export function creditsRefundedEmail(d: CreditsRefundedData): RenderedEmail {
+  const credits = num(d.credits);
+  return accountEmail({
+    site: d.site,
+    subject: `${credits} credits returned to your balance`,
+    preheader: `Your ${d.generation} generation failed, so we returned ${credits} credits.`,
+    label: 'Credits returned',
+    kicker: `Generation ${d.reference}`,
+    title: `${credits} credits<br>${hl('returned.')}`,
+    intro: [
+      `Your generation ${b(d.generation)} could not be completed, so we returned all ${credits} credits reserved for it to your balance. Failed generations are always free.`,
+    ],
+    action: { href: d.jobUrl, text: 'View the generation' },
+    facts: [
+      ['Generation', esc(d.generation)],
+      ['Started', esc(d.startedAt)],
+      ['Credits returned', `+${credits}`],
+      ['New balance', `${num(d.balance)} credits`],
+    ],
+    notes: [
+      'You can start the same generation again whenever you’re ready. If it keeps failing, try a different description or settings.',
+      `Questions? Write to ${mailLink(C.muted)} and mention generation ${esc(d.reference)}.`,
+    ],
+    reason: 'A billing notification for your intexa-ai.com account.',
+  });
+}
+
+export interface AccountClosedData {
+  site: string;
+  email: string;
+  reference: string;
+  closedAt: string;
+  closedBy: 'customer' | 'admin';
+  reason: string | null;
+  unusedCredits: number;
+  /** Formatted amount, or null when nothing is due */
+  refund: string | null;
+  refundDays: { min: number; max: number };
+  refundBy: string;
+}
+
+export function accountClosedEmail(d: AccountClosedData): RenderedEmail {
+  const byAdmin = d.closedBy === 'admin';
+  const refundFacts: [string, string][] = d.refund
+    ? [
+        ['Refund', esc(d.refund)],
+        ['Refunded to', 'The card you paid with'],
+        ['On your card', `Within ${d.refundDays.min}–${d.refundDays.max} days, by ${esc(d.refundBy)}`],
+      ]
+    : [['Refund', 'None due']];
+  return accountEmail({
+    site: d.site,
+    subject: d.refund
+      ? `Your intexa-ai.com account is closed: ${d.refund} refund`
+      : 'Your intexa-ai.com account is closed',
+    preheader: d.refund
+      ? `We are refunding ${d.refund} for your unused credits. It reaches your card within ${d.refundDays.min}–${d.refundDays.max} days.`
+      : 'Your account is closed and your personal data has been deleted.',
+    label: 'Account closed',
+    kicker: `Closure ${d.reference}`,
+    title: 'Your account<br>is closed.',
+    intro: [
+      byAdmin
+        ? `We closed the intexa-ai.com account ${b(d.email)}. The reason is below.`
+        : `As you asked, we closed the intexa-ai.com account ${b(d.email)}.`,
+      'Your personal data, billing details, descriptions and creations have been deleted. You can no longer sign in to this account.',
+      d.refund
+        ? `We are refunding ${b(d.refund)} for your ${num(d.unusedCredits)} unused credits. The money reaches the card you paid with within ${d.refundDays.min}–${d.refundDays.max} days, by ${b(d.refundBy)} at the latest. You don’t need to do anything.`
+        : 'No refund is due: your balance had no paid credits left.',
+    ],
+    facts: [
+      ['Closed on', esc(d.closedAt)],
+      ['Unused credits', num(d.unusedCredits)],
+      ...refundFacts,
+    ],
+    alert: byAdmin && d.reason
+      ? {
+          title: 'Reason for closure',
+          text: `${esc(d.reason)}<br><br>If you think this is a mistake, write to ${mailLink()} and mention closure ${esc(d.reference)}.`,
+        }
+      : undefined,
+    notes: [
+      d.refund
+        ? `The refund hasn’t arrived by ${esc(d.refundBy)}? Write to ${mailLink(C.muted)} and mention closure ${esc(d.reference)}.`
+        : `Questions? Write to ${mailLink(C.muted)} and mention closure ${esc(d.reference)}.`,
+      'We keep only the order and payment records that the law requires us to retain for accounting, without your name or email.',
+      ...(byAdmin ? [] : ['You are welcome back any time: you can create a new account with this email.']),
+    ],
+    reason: 'You receive this email because your intexa-ai.com account was closed.',
+  });
 }

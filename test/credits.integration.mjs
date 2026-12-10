@@ -7,6 +7,7 @@ import { buildDataSourceOptions } from '../dist/database/data-source.js';
 import { BillingService } from '../dist/generation/billing.service.js';
 import { AdminService } from '../dist/admin/admin.service.js';
 import { EconomicsService } from '../dist/admin/economics.service.js';
+import { AccountClosureService } from '../dist/account/account-closure.service.js';
 import { GenerationController } from '../dist/generation/generation.controller.js';
 import { GenerationJob } from '../dist/generation/entities/generation-job.entity.js';
 import { JobRunnerService } from '../dist/generation/job-runner.service.js';
@@ -32,6 +33,17 @@ const db = new DataSource({
   schema,
 });
 const initialFetch = globalThis.fetch;
+// OpenRouterClient screens prompts and media with a moderation call (reply ALLOW/BLOCK) around every
+// generation. The provider mocks below stay focused on generation: screening always approves here.
+let providerFetch = initialFetch;
+Object.defineProperty(globalThis, 'fetch', {
+  configurable: true,
+  get: () => (url, init) =>
+    String(init?.body ?? '').includes('Reply only ALLOW or BLOCK')
+      ? Promise.resolve(Response.json({ choices: [{ message: { content: 'ALLOW' } }] }))
+      : providerFetch(url, init),
+  set: (mock) => { providerFetch = mock; },
+});
 try {
   await db.initialize();
   await db.runMigrations();
@@ -232,7 +244,7 @@ try {
         ...fields,
         requestId: randomUUID(),
         description: 'Hello',
-        videoModel: 'draft',
+        videoModel: 'premium',
         duration: 5,
         expectedCredits: 1,
       },
@@ -381,8 +393,8 @@ try {
       params: {
         description: 'Exact custom scene',
         inputs: ['data:image/png;base64,YQ=='],
-        videoModel: 'draft',
-        duration: 5,
+        videoModel: 'premium',
+        duration: 4,
       },
     },
   );
@@ -405,7 +417,7 @@ try {
     },
   ]);
   const videoResult = await repo.findOneByOrFail({ id: videoJob.job.id });
-  assert.equal(videoResult.status, 'succeeded');
+  assert.equal(videoResult.status, 'succeeded', videoResult.error ?? undefined);
   assert.equal(videoResult.creditsCharged, 50);
   assert.equal(Number(videoResult.costUsd), 0.25);
   assert.equal(videoResult.remoteId, 'remote-video');
@@ -442,6 +454,7 @@ try {
         useValue: { stream: () => Readable.from(Buffer.from('test output')) },
       },
       { provide: ImageService, useValue: {} },
+      { provide: AccountClosureService, useValue: {} },
       { provide: JobRunnerService, useValue: { enqueue() {} } },
       { provide: JwtService, useValue: jwt },
       { provide: APP_GUARD, useClass: JwtAuthGuard },
@@ -504,7 +517,7 @@ try {
         description: 'test',
         requestId: randomUUID(),
         expectedCredits: 1,
-        videoModel: 'draft',
+        videoModel: 'premium',
         duration: 5,
       })
       .expect(400);

@@ -20,7 +20,7 @@ const exec = promisify(execFile);
 @Injectable()
 export class CharacterSwapService {
   constructor(@InjectRepository(GenerationJob) private readonly jobs: Repository<GenerationJob>, private readonly billing: BillingService, private readonly storage: StorageService, private readonly wan: WanAnimateClient) {}
-  settings() { return {enabled:this.wan.enabled,minSeconds:2,maxSeconds:30,maxVideoBytes:50*1024*1024,maxImageBytes:5*1024*1024,rates:SWAP_RATES}; }
+  settings() { return {enabled:false,minSeconds:2,maxSeconds:30,maxVideoBytes:50*1024*1024,maxImageBytes:5*1024*1024,rates:SWAP_RATES}; }
   async inspectVideo(buffer: Buffer) {
     const folder = await mkdtemp(join(tmpdir(),'intexa-video-'));
     try {
@@ -34,7 +34,7 @@ export class CharacterSwapService {
     finally { await rm(folder,{recursive:true,force:true}); }
   }
   async create(userId:string, dto:{requestId:string;mode:SwapMode;expectedCredits:number;consent:boolean}, video?:MediaFile, image?:MediaFile) {
-    if (!this.wan.enabled) throw new ServiceUnavailableException('Character replacement is not connected yet. No credits have been charged.');
+    if (!this.settings().enabled) throw new ServiceUnavailableException('Character replacement is not connected yet. No credits have been charged.');
     if (!dto.consent) throw new BadRequestException('Confirm you have permission to use both the video and the character photo.');
     if (!video?.buffer.length || !image?.buffer.length) throw new BadRequestException('Upload a video and a character photo.');
     if (video.buffer.length > this.settings().maxVideoBytes || image.buffer.length > this.settings().maxImageBytes) throw new BadRequestException('The video must be under 50 MB and the photo under 5 MB.');

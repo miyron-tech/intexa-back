@@ -34,30 +34,21 @@ try{
  const wan={enabled:true,upload:async()=> 'oss://test/file',create:async()=>randomUUID(),status:async()=>failure?{task_status:'FAILED'}:{task_status:'SUCCEEDED',results:{video_url:'https://results.oss.aliyuncs.com/test.mp4'}},download:async()=>video.buffer};
  const swap=new CharacterSwapService(repo,billing,storage,wan);
  const dto={requestId:randomUUID(),mode:'wan-std',expectedCredits:40,consent:true};
- await assert.rejects(swap.create(user.id,{...dto,consent:false},video,image),/permission/);
- await assert.rejects(swap.create(user.id,{...dto,expectedCredits:1},video,image),/40 credits/);
+ // Character replacement is switched off: valid files and consent are still refused before any charge
+ assert.equal(swap.settings().enabled,false);
+ await assert.rejects(swap.create(user.id,dto,video,image),/not connected yet. No credits have been charged/);
+ assert.equal((await db.query('SELECT count(*)::int AS n FROM generation_jobs WHERE user_id=$1',[user.id]))[0].n,0);
+ assert.equal((await db.query('SELECT credit_balance FROM users WHERE id=$1',[user.id]))[0].credit_balance,1000);
  await assert.rejects(swap.inspectVideo(Buffer.from('not a movie')),/playable/);
- await assert.rejects(swap.create(user.id,dto,video,{...image,buffer:Buffer.from('not an image')}),/JPEG/);
- const disabled=new CharacterSwapService(repo,billing,storage,{enabled:false});
- await assert.rejects(disabled.create(user.id,dto,video,image),/not connected/);
- const results=await Promise.all([swap.create(user.id,dto,video,image),swap.create(user.id,dto,video,image)]);
- assert.equal(results[0].job.id,results[1].job.id);assert.equal(results.filter(x=>x.created).length,1);
- const job=results[0].job;
+ // A job queued before the switch-off fails and is refunded in full
+ const legacy=await billing.reserve(user.id,randomUUID(),'legacy-swap',40,{service:'character_swap',preset:'wan-std',status:'queued',outputs:[],params:{}});
  assert.equal((await db.query('SELECT credit_balance FROM users WHERE id=$1',[user.id]))[0].credit_balance,960);
- assert.equal(toJobResponse(job).params.sourceVideoPath,undefined);
- assert.equal(toJobResponse(job).params.referenceImagePath,undefined);
- await assert.rejects(swap.create(user.id,{...dto,mode:'wan-pro',expectedCredits:60},video,image),/different files/);
- globalThis.setTimeout=(fn,ms,...args)=>originalTimer(fn,ms===15000?0:ms,...args);
- await swap.run(job);
- let finished=await repo.findOneByOrFail({id:job.id});assert.equal(finished.status,'succeeded');assert.equal(finished.creditsCharged,40);assert.equal(finished.outputs.length,1);
- assert.equal((await readFile(storage.absolute(finished.outputs[0].path))).length,video.buffer.length);
- await assert.rejects(readFile(storage.absolute(job.params.sourceVideoPath)),/ENOENT/);
- failure=true;
- const failed=await swap.create(user.id,{...dto,requestId:randomUUID()},video,image);
- const runner=new JobRunnerService(repo,{},storage,{},config,billing,swap);runner.enqueue(failed.job.id);
- for(let i=0;i<100;i++){const latest=await repo.findOneBy({id:failed.job.id});if(latest.status==='failed')break;await new Promise(resolve=>originalTimer(resolve,20));}
- finished=await repo.findOneByOrFail({id:failed.job.id});assert.equal(finished.status,'failed');assert.equal(finished.billingStatus,'refunded');
- assert.equal((await db.query('SELECT credit_balance FROM users WHERE id=$1',[user.id]))[0].credit_balance,960);
+ const runner=new JobRunnerService(repo,{},storage,{},config,billing,swap);
+ await runner.run(legacy.job.id);
+ const finished=await repo.findOneByOrFail({id:legacy.job.id});assert.equal(finished.status,'failed');assert.equal(finished.billingStatus,'refunded');
+ assert.equal((await db.query('SELECT credit_balance FROM users WHERE id=$1',[user.id]))[0].credit_balance,1000);
+ assert.equal(toJobResponse(finished).params.sourceVideoPath,undefined);
+ const job={...finished};
  // Exercise the provider contract without a real charge or API key.
  let policy=false,uploaded=false,created=false;
  globalThis.fetch=async(target,init={})=>{
@@ -74,7 +65,7 @@ try{
   globalThis.fetch=async()=>Response.json({code:'AccessDenied.Unpurchased'},{status:403});
   await assert.rejects(client.create(uploadedUrl,uploadedUrl,'wan-std'),/not activated/);
   assert.match(toJobResponse({...job,error:'AccessDenied.Unpurchased'}).error,/awaiting service activation/);
- console.log('PASS: real video validation, file formats, consent, exact price, duplicate requests, private source paths, saved video, source cleanup, automatic refund and Alibaba upload/task contract');
+ console.log('PASS: character replacement is switched off (refused before billing, queued jobs refunded), video validation and Alibaba upload/task contract');
 }finally{
  globalThis.fetch=originalFetch;globalThis.setTimeout=originalTimer;
  if(db.isInitialized)await db.destroy();await control.query(`DROP SCHEMA "${schema}" CASCADE`);await control.end();await rm(folder,{recursive:true,force:true});

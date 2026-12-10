@@ -30,17 +30,19 @@ try{
  await assert.rejects(voice.prepare('data:audio/wav;base64,'+(await readFile(join(folder,'voice-16.wav'))).toString('base64')),/2 and 15/);
  const [user]=await db.query("INSERT INTO users(email,password_hash,credit_balance,credit_value_usd) VALUES('voice@example.invalid','not-a-login',1000,20) RETURNING id");
  const controller=new GenerationController(repo,{enqueue(){}},storage,new ImageService(),billing,media,voice);
- const dto={service:'video_ad',preset:'custom',requestId:randomUUID(),description:'Say hello in the reference voice',videoModel:'standard',duration:2,expectedCredits:40,voiceReference:sample};
- const disabled=new GenerationController(repo,{enqueue(){}},storage,new ImageService(),billing,media,new VoiceReferenceService({...provider,ready:false}));
- await assert.rejects(disabled.create({sub:user.id},dto),/activation/);assert.equal((await db.query('SELECT credit_balance FROM users WHERE id=$1',[user.id]))[0].credit_balance,1000);
- await assert.rejects(controller.create({sub:user.id},{...dto,videoModel:'premium',expectedCredits:100}),/Draft and Standard/);
- const job=await controller.create({sub:user.id},dto);const duplicate=await controller.create({sub:user.id},dto);assert.equal(job.id,duplicate.id);assert.equal(job.params.voiceReference,undefined);assert.equal(job.params.hasVoiceReference,true);
- const retry=await controller.retry({sub:user.id},job.id);assert(retry.params.voiceReference.startsWith('data:audio/mpeg'));await assert.rejects(controller.retry({sub:randomUUID()},job.id),/not found/);
- globalThis.setTimeout=(fn,ms,...args)=>timer(fn,ms===15000?0:ms,...args);
- const runner=new JobRunnerService(repo,{createVideo:async()=>{throw Error('Voice must never be silently sent as ordinary OpenRouter video');}},storage,new ImageService(),config,billing,undefined,media,voice);
- await runner.run(job.id);let finished=await repo.findOneByOrFail({id:job.id});assert.equal(finished.status,'succeeded');assert.equal(finished.creditsCharged,40);assert.equal(calls,1);assert.equal(finished.model,'wan3.0-video');
- assert.equal(toJobResponse(finished).params.voiceReference,undefined);assert.equal((await db.query("SELECT count(*)::int AS n FROM generation_usage WHERE job_id=$1 AND cost_usd IS NULL",[job.id]))[0].n,1);
- fail=true;const failed=await controller.create({sub:user.id},{...dto,requestId:randomUUID()});await runner.run(failed.id);finished=await repo.findOneByOrFail({id:failed.id});assert.equal(finished.billingStatus,'refunded');assert(toJobResponse(finished).error.includes('activation'));assert.equal((await db.query('SELECT credit_balance FROM users WHERE id=$1',[user.id]))[0].credit_balance,960);
+ const dto={service:'video_ad',preset:'custom',requestId:randomUUID(),description:'Say hello in the reference voice',videoModel:'premium',duration:4,expectedCredits:100,voiceReference:sample};
+ // Voice references are switched off: refused before any charge, even with a ready provider
+ await assert.rejects(controller.create({sub:user.id},dto),/Voice references are unavailable/);
+ assert.equal((await db.query('SELECT credit_balance FROM users WHERE id=$1',[user.id]))[0].credit_balance,1000);
+ assert.equal((await db.query('SELECT count(*)::int AS n FROM generation_jobs WHERE user_id=$1',[user.id]))[0].n,0);
+ const catalog=controller.catalog().services.find(s=>s.id==='video_ad');assert.equal(catalog.voiceReferenceConfigured,false);assert.equal(catalog.voiceReferenceReady,false);
+ // A voice job queued before the switch-off fails without calling any provider and is refunded
+ const legacy=await billing.reserve(user.id,randomUUID(),'legacy-voice',40,{service:'video_ad',preset:'custom',status:'queued',outputs:[],params:{description:'Hello',videoModel:'standard',duration:2,voiceReference:sample,hasVoiceReference:true}});
+ const runner=new JobRunnerService(repo,{createVideo:async()=>{throw Error('No provider call is allowed for a voice job');}},storage,new ImageService(),config,billing,undefined,media,voice);
+ await runner.run(legacy.job.id);
+ const finished=await repo.findOneByOrFail({id:legacy.job.id});assert.equal(finished.status,'failed');assert.equal(finished.billingStatus,'refunded');assert.equal(calls,0);
+ assert.equal((await db.query('SELECT credit_balance FROM users WHERE id=$1',[user.id]))[0].credit_balance,1000);
+ assert.equal(toJobResponse(finished).params.voiceReference,undefined);
  // Verify actual Alibaba JSON contract and that API authorization is never sent to OSS uploads.
  let uploaded=false,created=false;
  globalThis.fetch=async(target,init={})=>{
@@ -53,5 +55,5 @@ try{
  };
  const client=new WanVoiceClient(new ConfigService({DASHSCOPE_API_KEY:'not-a-real-key',DASHSCOPE_VOICE_ENABLED:true}));assert(client.ready);
  const uploadedUrl=await client.upload(join(folder,'voice-3.wav'),'audio/wav','wav');assert(uploadedUrl.startsWith('oss://'));assert.equal(await client.create('Hello',uploadedUrl,'oss://image.jpg',2,'720p','9:16'),'contract');assert.equal((await client.status('contract')).task_status,'SUCCEEDED');assert(uploaded&&created);
- console.log('PASS: audio validation/normalization, activation guard before billing, idempotency, private audio/owned retry, real runner routing to Wan, refund, unknown provider costs and image+audio API contract. No paid calls.');
+ console.log('PASS: voice references are switched off (refused before billing, queued jobs refunded without provider calls), audio validation and Alibaba image+audio contract. No paid calls.');
 }finally{globalThis.fetch=originalFetch;globalThis.setTimeout=timer;await db.destroy();await control.query(`DROP SCHEMA "${schema}" CASCADE`);await control.end();await rm(folder,{recursive:true,force:true});}

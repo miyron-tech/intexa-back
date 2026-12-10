@@ -15,6 +15,7 @@ import { RefreshToken } from '../dist/auth/entities/refresh-token.entity.js';
 import { UsersService } from '../dist/users/users.service.js';
 import { AuthService } from '../dist/auth/auth.service.js';
 import { PasswordResetService } from '../dist/auth/password-reset.service.js';
+import { EmailVerificationService } from '../dist/auth/email-verification.service.js';
 import { JwtAuthGuard } from '../dist/auth/guards/jwt-auth.guard.js';
 import { ForgotPasswordDto, ResetPasswordDto } from '../dist/auth/dto/credentials.dto.js';
 import { MailOutboxService } from '../dist/mail/mail-outbox.service.js';
@@ -28,7 +29,7 @@ try {
  await db.initialize();await db.runMigrations();
  const config=new ConfigService({JWT_ACCESS_TTL:900,JWT_REFRESH_TTL:86400,FRONTEND_URL:'http://localhost:3100',MAIL_FROM:'Intexa <support@intexa-ai.com>'});
  const jwt=new JwtService({secret:'test-password-reset-secret-only'});
- const auth=new AuthService(new UsersService(db.getRepository(User)),db,jwt,config,db.getRepository(RefreshToken));
+ const auth=new AuthService(new UsersService(db.getRepository(User)),db,jwt,config,db.getRepository(RefreshToken),new EmailVerificationService(db));
  const reset=new PasswordResetService(db),guard=new JwtAuthGuard(jwt,db,new Reflector());
  const email='recovery@example.invalid',password='Before123!';
  const {user,tokens}=await auth.register(email,password,{});

@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { DataSource } from 'typeorm';
 import { quoteCustomPackage } from './custom-package.js';
+import { enqueueTelegram } from '../notifications/telegram-outbox.service.js';
 
 export function validSignature(body: Buffer, signature: string | undefined, key: string): boolean {
   if (!signature) return false;
@@ -11,6 +12,20 @@ export function validSignature(body: Buffer, signature: string | undefined, key:
   const expected = createHmac('sha256', key).update(body).digest();
   const received = /^[a-f0-9]{64}$/i.test(value) ? Buffer.from(value, 'hex') : Buffer.from(value, 'base64');
   return received.length === expected.length && timingSafeEqual(received, expected);
+}
+/**
+ * Decline reason for the customer email. The webhook field name is not fixed in our integration,
+ * so the common ones are checked; only short printable text is kept. Null → the email uses a generic reason.
+ */
+export function providerReason(p: Record<string, unknown>): string | null {
+  for (const key of ['declineReason', 'failureReason', 'reason', 'errorMessage', 'message']) {
+    const value = p[key];
+    if (typeof value !== 'string') continue;
+    // eslint-disable-next-line no-control-regex -- strip control characters from provider text
+    const text = value.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (text) return text.slice(0, 300);
+  }
+  return null;
 }
 @Injectable()
 export class PaymentsService {
@@ -99,10 +114,20 @@ export class PaymentsService {
       if (!status) return { received: true };
       if (status === 'completed') {
         if (typeof p.amount !== 'number' || !Number.isFinite(p.amount) || Math.abs(p.amount * 100 - order.amount_cents) > 0.001 || p.currency !== order.currency) throw new BadRequestException('Payment amount mismatch');
+        const [owner] = await tx.query('SELECT closed_at FROM users WHERE id=$1', [order.user_id]);
+        if (owner?.closed_at) {
+          // Money arrived for a closed account: no credits, the team refunds it
+          await tx.query("UPDATE payments SET status='completed',provider_id=$2,updated_at=now() WHERE id=$1", [order.id, p.id]);
+          await enqueueTelegram(tx, 'payment_after_closure', { providerId: p.id, plan: order.plan_name, amountCents: order.amount_cents, at: new Date().toISOString() });
+          return { received: true };
+        }
         await tx.query(`INSERT INTO top_ups(request_id,user_id,actor_id,amount_cents,credits,note) VALUES($1,$2,$2,$3,$4,$5)`, [order.id,order.user_id,order.amount_cents,order.credits,`Wemopay ${p.id} · ${order.plan_name}`]);
         await tx.query('UPDATE users SET credit_balance=credit_balance+$2,credit_value_usd=credit_value_usd+$3::numeric/100 WHERE id=$1', [order.user_id,order.credits,order.amount_cents]);
       }
-      await tx.query('UPDATE payments SET status=$2,provider_id=$3,updated_at=now() WHERE id=$1', [order.id,status,p.id]);
+      const reason = status === 'completed' ? null : providerReason(p);
+      await tx.query('UPDATE payments SET status=$2,provider_id=$3,failure_reason=$4,updated_at=now() WHERE id=$1', [order.id,status,p.id,reason]);
+      if (status !== 'completed')
+        await tx.query(`INSERT INTO email_outbox(kind,user_id,payload) VALUES('payment_failed',$1,$2::jsonb) ON CONFLICT DO NOTHING`, [order.user_id, JSON.stringify({ paymentId: order.id })]);
       return { received: true };
     });
   }

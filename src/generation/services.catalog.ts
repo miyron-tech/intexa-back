@@ -204,28 +204,9 @@ export const SERVICES: ServiceDefinition[] = [
     maxOutputs: 1,
     aspectRatios: [
       { id: '9:16', title: 'Vertical 9:16' },
-      { id: '1:1', title: 'Square 1:1' },
       { id: '16:9', title: 'Landscape 16:9' },
     ],
     videoModels: [
-      {
-        id: 'draft',
-        title: 'Draft',
-        description: 'Cheap, for testing ideas',
-        model: 'alibaba/wan-3.0',
-        resolution: '480p',
-        durations: Array.from({ length: 29 }, (_, index) => index + 2),
-        usdPerSecond: 0.05,
-      },
-      {
-        id: 'standard',
-        title: 'Standard',
-        description: 'Balanced price and quality, 720p',
-        model: 'alibaba/wan-3.0',
-        resolution: '720p',
-        durations: Array.from({ length: 29 }, (_, index) => index + 2),
-        usdPerSecond: 0.1,
-      },
       {
         id: 'premium',
         title: 'Premium',

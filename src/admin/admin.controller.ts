@@ -20,7 +20,8 @@ import { Public } from '../auth/decorators/public.decorator.js';
 import type { AccessTokenPayload } from '../auth/auth.types.js';
 import { AdminGuard } from './admin.guard.js';
 import { AdminService } from './admin.service.js';
-import { TopUpDto, UpdatePlanDto } from './dto/admin.dto.js';
+import { CloseAccountDto, TopUpDto, UpdatePlanDto } from './dto/admin.dto.js';
+import { AccountClosureService } from '../account/account-closure.service.js';
 function pageNumber(value?: string) {
   const n = Number(value ?? 1);
   if (!Number.isInteger(n) || n < 1 || n > 100000)
@@ -30,7 +31,7 @@ function pageNumber(value?: string) {
 @Controller('admin')
 @UseGuards(AdminGuard)
 export class AdminController {
-  constructor(private readonly admin: AdminService, private readonly economics: EconomicsService, private readonly storage: StorageService) {}
+  constructor(private readonly admin: AdminService, private readonly economics: EconomicsService, private readonly storage: StorageService, private readonly closure: AccountClosureService) {}
   @Get('economics') economicsSummary() { return this.economics.summary(); }
   @Get('users/:id') userEconomics(@Param('id', ParseUUIDPipe) id: string, @Query('page') page?: string) {
     return this.economics.user(id, pageNumber(page));
@@ -61,6 +62,14 @@ export class AdminController {
     @CurrentUser() actor: AccessTokenPayload,
   ) {
     return this.admin.updatePlan(id, dto, actor.sub);
+  }
+  /** Closing an account needs a reason; the admin and the reason go to admin_audit and the customer's email */
+  @Post('users/:id/close') closeAccount(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CloseAccountDto,
+    @CurrentUser() actor: AccessTokenPayload,
+  ) {
+    return this.closure.close(id, { by: 'admin', adminId: actor.sub, reason: dto.reason });
   }
   @Post('top-ups') addTopUp(
     @Body() dto: TopUpDto,
