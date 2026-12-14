@@ -7,7 +7,7 @@ export const company = {
   address:
     'Vištyčio g. 43A, Kybartai, LT-70428, Vilkaviškio r. sav., Lithuania',
   email: 'support@intexa-ai.com',
-  phone: '+370 612 33412',
+  phone: '+371 2671 6912',
 };
 
 /** Version of Terms / Refund Policy attached to order confirmations. Bump together with the PDFs in ./legal. */
