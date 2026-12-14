@@ -7,11 +7,12 @@ export const company = {
   address:
     'Vištyčio g. 43A, Kybartai, LT-70428, Vilkaviškio r. sav., Lithuania',
   email: 'support@intexa-ai.com',
+  phone: '+370 612 33412',
 };
 
 /** Version of Terms / Refund Policy attached to order confirmations. Bump together with the PDFs in ./legal. */
-export const LEGAL_VERSION = '2026-09-29';
-const LEGAL_VERSION_LABEL = '29 September 2026';
+export const LEGAL_VERSION = '2026-12-11';
+const LEGAL_VERSION_LABEL = '11 December 2026';
 
 export interface RenderedEmail {
   subject: string;
@@ -36,6 +37,8 @@ export interface OrderData {
   price: string;
   balance: number;
   method: string;
+  /** The customer ticked at checkout: add the credits right away, withdrawal lost for credits used */
+  waived: boolean;
 }
 
 const C = {
@@ -104,14 +107,14 @@ ${[
       `<a href="${site}${h}" style="color:${C.muted};text-decoration:underline;margin-right:14px;">${t}</a>`,
   )
   .join('')}</p>
-<p style="margin:0 0 6px;font-family:${F};font-size:12px;line-height:1.7;color:${C.muted};">${company.name} · Company code ${company.code}<br>${company.address}<br>${mailLink(C.muted)}</p>
+<p style="margin:0 0 6px;font-family:${F};font-size:12px;line-height:1.7;color:${C.muted};">${company.name} · Company code ${company.code}<br>${company.address}<br><a href="tel:${company.phone.replace(/[^\d+]/g, '')}" style="color:${C.muted};">${company.phone}</a> · ${mailLink(C.muted)}</p>
 <p style="margin:14px 0 0;font-family:${M};font-size:9px;letter-spacing:.8px;color:#9a9e90;text-transform:uppercase;">${reason}</p>
 </td></tr>`;
 
 const textFooter = (site: string) => `--
 ${company.name} · Company code ${company.code}
 ${company.address}
-${company.email}
+${company.phone} · ${company.email}
 Terms: ${site}/legal/terms · Privacy: ${site}/legal/privacy · Refunds: ${site}/legal/refunds`;
 
 export function welcomeEmail(d: WelcomeData): RenderedEmail {
@@ -167,6 +170,13 @@ ${textFooter(d.site)}`;
   return { subject: 'Welcome to intexa-ai.com', html, text };
 }
 
+/** Confirms on a durable medium the consent given at checkout (Directive 2011/83/EU, Article 16(m)) */
+function withdrawalNote(waived: boolean): string {
+  return waived
+    ? 'At checkout you asked us to add the credits right away and confirmed that you lose the right of withdrawal for the credits you use. If you withdraw, we refund the credits you have not used.'
+    : 'If you withdraw, we refund the credits you have not used. Credits you have used are not refunded under the right of withdrawal.';
+}
+
 export function orderEmail(d: OrderData): RenderedEmail {
   const credits = num(d.credits);
   const row = (k: string, v: string, strong = false) =>
@@ -213,8 +223,8 @@ ${row('Total paid', d.price, true)}
 
 <tr><td class="px" style="padding:34px 36px 6px;">
 ${h2('Your 14-day right of withdrawal')}
-${p(`You can withdraw from this purchase until <b style="font-weight:600;">${d.withdrawUntil}</b> without giving a reason, and we will refund you in full.`)}
-${p('If you want to use these credits before that date, we will first ask you to confirm in your workspace that generation can start right away. Credits you then use are no longer refundable under the right of withdrawal. Unused credits always are.')}
+${p(`You can withdraw from this purchase until <b style="font-weight:600;">${d.withdrawUntil}</b> without giving a reason.`)}
+${p(withdrawalNote(d.waived))}
 ${p(`To withdraw, email ${mailLink()} with your order number, or use the model withdrawal form below. We refund within 14 days, to the payment method you used.`)}
 </td></tr>
 
@@ -256,8 +266,8 @@ New balance: ${num(d.balance)} credits
 Start creating: ${d.site}/dashboard
 
 YOUR 14-DAY RIGHT OF WITHDRAWAL
-You can withdraw from this purchase until ${d.withdrawUntil} without giving a reason, and we will refund you in full.
-If you want to use these credits before that date, we will first ask you to confirm in your workspace that generation can start right away. Credits you then use are no longer refundable under the right of withdrawal. Unused credits always are.
+You can withdraw from this purchase until ${d.withdrawUntil} without giving a reason.
+${withdrawalNote(d.waived)}
 To withdraw, email ${company.email} with your order number, or use the model withdrawal form below. We refund within 14 days, to the payment method you used.
 
 GOOD TO KNOW
@@ -432,13 +442,13 @@ export function passwordChangedEmail(d: { site: string; email: string; changedAt
   const site = esc(d.site);
   return accountEmail({
     site: d.site,
-    subject: 'Your intexa-ai.com password was changed',
+    subject: 'Your password was changed',
     preheader: `Your password was changed on ${d.changedAt}.`,
     label: 'Account security',
     kicker: 'Security notice',
     title: 'Password<br>updated.',
     intro: [
-      `The password for ${b(d.email)} was changed. For your safety, every device was signed out. Sign in again with your new password.`,
+      `The password for ${b(d.email)} was changed. For your safety, other signed-in devices were signed out. Use your new password next time you sign in.`,
     ],
     action: { href: `${d.site}/login`, text: 'Sign in' },
     facts: [
@@ -508,6 +518,97 @@ export function emailChangeNoticeEmail(d: {
       text: `Contact our support team right away at ${mailLink()} so we can protect your account. We also recommend that you <a href="${site}/forgot-password" style="color:${C.ink};">reset your password</a>.`,
     },
     reason: 'A security notification for your intexa-ai.com account.',
+  });
+}
+
+export function emailChangedEmail(d: { site: string; oldEmail: string; newEmail: string; changedAt: string }): RenderedEmail {
+  const site = esc(d.site);
+  return accountEmail({
+    site: d.site,
+    subject: 'Your email was changed',
+    preheader: `Your intexa-ai.com account email is now ${d.newEmail}.`,
+    label: 'Account security',
+    kicker: 'Security notice',
+    title: 'Your email<br>was changed.',
+    intro: [
+      `The email of your intexa-ai.com account was changed from ${b(d.oldEmail)} to ${b(d.newEmail)}. From now on, sign in with the new address. We will no longer send account emails to ${b(d.oldEmail)}.`,
+    ],
+    facts: [
+      ['Previous email', esc(d.oldEmail)],
+      ['New email', esc(d.newEmail)],
+      ['Changed at', esc(d.changedAt)],
+    ],
+    alert: {
+      title: 'Wasn’t you?',
+      text: `Contact our support team right away at ${mailLink()} so we can protect your account. You can also <a href="${site}/forgot-password" style="color:${C.ink};">reset your password</a>.`,
+    },
+    reason: 'A security notification for your intexa-ai.com account.',
+  });
+}
+
+/** Topics of the contact form: the same list as on /contact */
+export const CONTACT_TOPICS: Record<string, string> = {
+  payments: 'Payments and credits',
+  refund: 'Refund or withdrawal',
+  account: 'Account and sign-in',
+  generation: 'Generation result',
+  report: 'Report content',
+  other: 'Other',
+};
+
+export interface ContactData {
+  site: string;
+  reference: string;
+  name: string;
+  email: string;
+  topic: string;
+  message: string;
+  receivedAt: string;
+}
+
+const messageHtml = (text: string) => esc(text).replace(/\r?\n/g, '<br>');
+
+/** Copy of the message for the customer, so they have a record of what they sent and when */
+export function contactCopyEmail(d: ContactData): RenderedEmail {
+  return accountEmail({
+    site: d.site,
+    subject: `We received your message · ${d.reference}`,
+    preheader: 'Thank you. We will reply within 2 business days.',
+    label: 'Support',
+    kicker: `Message ${d.reference}`,
+    title: 'We received<br>your message.',
+    intro: [
+      `Thank you, ${esc(d.name)}. We have received your message and will reply within 2 business days to ${b(d.email)}.`,
+      'A copy of your message is below.',
+    ],
+    facts: [
+      ['Topic', esc(CONTACT_TOPICS[d.topic] ?? d.topic)],
+      ['Received at', esc(d.receivedAt)],
+      ['Reference', esc(d.reference)],
+    ],
+    alert: { title: 'Your message', text: messageHtml(d.message) },
+    notes: [`To add details, reply to this email or write to ${mailLink(C.muted)} and mention ${esc(d.reference)}.`],
+    reason: 'You receive this email because you sent a message through the contact form on intexa-ai.com.',
+  });
+}
+
+/** The same message for the support mailbox */
+export function contactReceivedEmail(d: ContactData): RenderedEmail {
+  return accountEmail({
+    site: d.site,
+    subject: `Contact form: ${CONTACT_TOPICS[d.topic] ?? d.topic} · ${d.reference}`,
+    preheader: `${d.name} <${d.email}>`,
+    label: 'Support',
+    kicker: `Message ${d.reference}`,
+    title: 'New message<br>from the site.',
+    intro: [`${b(d.name)} wrote through the contact form. Reply to ${b(d.email)} within 2 business days.`],
+    facts: [
+      ['From', `${esc(d.name)} · ${esc(d.email)}`],
+      ['Topic', esc(CONTACT_TOPICS[d.topic] ?? d.topic)],
+      ['Received at', esc(d.receivedAt)],
+    ],
+    alert: { title: 'Message', text: messageHtml(d.message) },
+    reason: 'Sent to the intexa-ai.com support mailbox by the contact form.',
   });
 }
 
@@ -614,7 +715,7 @@ export function accountClosedEmail(d: AccountClosedData): RenderedEmail {
     ? [
         ['Refund', esc(d.refund)],
         ['Refunded to', 'The card you paid with'],
-        ['On your card', `Within ${d.refundDays.min}–${d.refundDays.max} days, by ${esc(d.refundBy)}`],
+        ['On your card', `Within ${d.refundDays.max} days, by ${esc(d.refundBy)}`],
       ]
     : [['Refund', 'None due']];
   return accountEmail({
@@ -623,7 +724,7 @@ export function accountClosedEmail(d: AccountClosedData): RenderedEmail {
       ? `Your intexa-ai.com account is closed: ${d.refund} refund`
       : 'Your intexa-ai.com account is closed',
     preheader: d.refund
-      ? `We are refunding ${d.refund} for your unused credits. It reaches your card within ${d.refundDays.min}–${d.refundDays.max} days.`
+      ? `We are refunding ${d.refund} for your unused credits. It reaches your card within ${d.refundDays.max} days.`
       : 'Your account is closed and your personal data has been deleted.',
     label: 'Account closed',
     kicker: `Closure ${d.reference}`,
@@ -634,7 +735,7 @@ export function accountClosedEmail(d: AccountClosedData): RenderedEmail {
         : `As you asked, we closed the intexa-ai.com account ${b(d.email)}.`,
       'Your personal data, billing details, descriptions and creations have been deleted. You can no longer sign in to this account.',
       d.refund
-        ? `We are refunding ${b(d.refund)} for your ${num(d.unusedCredits)} unused credits. The money reaches the card you paid with within ${d.refundDays.min}–${d.refundDays.max} days, by ${b(d.refundBy)} at the latest. You don’t need to do anything.`
+        ? `We are refunding ${b(d.refund)} for your ${num(d.unusedCredits)} unused credits. The money reaches the card you paid with within ${d.refundDays.max} days, by ${b(d.refundBy)} at the latest. You don’t need to do anything.`
         : 'No refund is due: your balance had no paid credits left.',
     ],
     facts: [

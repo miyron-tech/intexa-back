@@ -14,6 +14,7 @@ async function bootstrap() {
   // API вызывается сервером Next.js (BFF), который передаёт реальный IP клиента в X-Forwarded-For.
   // Доверяем заголовку только от loopback — в проде указать адрес/подсеть фронтенда.
   app.set('trust proxy', 'loopback');
+  app.disable('x-powered-by');
   // Исходные фото приходят как data URL внутри JSON — стандартных 100 КБ не хватает
   app.useBodyParser('json', { limit: '25mb' });
   app.enableCors({

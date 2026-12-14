@@ -48,6 +48,7 @@ jobs:
           node test/deployment-gate.integration.mjs
           node test/account-email.integration.mjs
           node test/billing-email.integration.mjs
+          node test/boarding.integration.mjs
           node test/account-closure.integration.mjs
       - name: Deployment orchestration checks
         run: |

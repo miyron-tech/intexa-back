@@ -12,8 +12,8 @@ import { DataSource, type EntityManager } from 'typeorm';
 import { StorageService } from '../generation/storage.service.js';
 import { enqueueTelegram } from '../notifications/telegram-outbox.service.js';
 
-/** The refund reaches the card within this many days; the email states it and the latest date. */
-export const REFUND_DAYS = { min: 3, max: 7 };
+/** The refund reaches the card within `max` days (Refund Policy: 14); the email states it and the latest date. */
+export const REFUND_DAYS = { min: 3, max: 14 };
 
 type Closer = { by: 'customer'; password: string } | { by: 'admin'; adminId: string; reason: string };
 
@@ -123,7 +123,7 @@ export class AccountClosureService {
          closed_at=now(), password_changed_at=clock_timestamp(), updated_at=now() WHERE id=$1`,
       [userId, `deleted-${userId}@deleted.invalid`, lockedPassword],
     );
-    for (const table of ['refresh_tokens', 'password_resets', 'email_verifications', 'email_changes', 'billing_profiles'])
+    for (const table of ['refresh_tokens', 'password_resets', 'email_verifications', 'email_changes', 'billing_profiles', 'contact_messages'])
       await tx.query(`DELETE FROM ${table} WHERE user_id=$1`, [userId]);
     // Keep the accounting of each generation (credits, revenue, provider cost), drop what the customer wrote and made
     await tx.query(`UPDATE generation_jobs SET prompt=NULL, params='{}', outputs='[]', error=NULL WHERE user_id=$1`, [userId]);

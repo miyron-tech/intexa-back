@@ -3,8 +3,39 @@ import { isEmail } from 'class-validator';
 import { ConfigService } from '@nestjs/config';
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { DataSource } from 'typeorm';
-import { quoteCustomPackage } from './custom-package.js';
+import { CUSTOM_PACKAGE, quoteCustomPackage, tiersFrom } from './custom-package.js';
+import { BLOCKED_COUNTRIES, BLOCKED_COUNTRY_MESSAGE } from './blocked-countries.js';
 import { enqueueTelegram } from '../notifications/telegram-outbox.service.js';
+import { orderNumber } from '../common/order-number.js';
+
+export type BillingDetails = { email?: string; firstName: string; lastName: string; addressLine1: string; city: string; countryCode: string; postalCode: string };
+
+/** A payment page left without an answer from the provider for this long is shown as closed */
+const ABANDONED_AFTER_MS = 60 * 60 * 1000;
+const FAILURE_TEXT: Record<string, string> = {
+  declined: 'Declined by the bank',
+  cancelled: 'Cancelled on the payment page',
+  checkout_rejected: 'Billing details not accepted',
+  abandoned: 'Payment page closed',
+};
+
+/** What the customer sees in the payment history: number, status and, if it did not go through, why */
+export function paymentRow(row: { id: string; planName: string; amountCents: number; credits: number; currency: string; status: string; failureCode: string | null; createdAt: Date | string }, now = Date.now()) {
+  const createdAt = new Date(row.createdAt);
+  const abandoned = row.status === 'pending' && now - createdAt.getTime() > ABANDONED_AFTER_MS;
+  const code = abandoned ? 'abandoned' : row.status === 'failed' ? row.failureCode ?? 'declined' : row.status === 'cancelled' ? row.failureCode ?? 'cancelled' : null;
+  return {
+    id: row.id,
+    number: orderNumber(row.id, createdAt),
+    planName: row.planName,
+    amountCents: row.amountCents,
+    credits: row.credits,
+    currency: row.currency,
+    status: abandoned ? 'not completed' : row.status,
+    reason: code ? FAILURE_TEXT[code] : null,
+    createdAt: createdAt.toISOString(),
+  };
+}
 
 export function validSignature(body: Buffer, signature: string | undefined, key: string): boolean {
   if (!signature) return false;
@@ -35,20 +66,25 @@ export class PaymentsService {
     const [profile] = await this.db.query('SELECT details FROM billing_profiles WHERE user_id=$1', [userId]);
     return profile?.details ?? null;
   }
-  list(userId: string) {
-    return this.db.query(`SELECT id,plan_name AS "planName",amount_cents AS "amountCents",credits,currency,status,created_at AS "createdAt" FROM payments WHERE user_id=$1 ORDER BY created_at DESC LIMIT 30`, [userId]);
+  async list(userId: string) {
+    const rows = await this.db.query(`SELECT id,plan_name AS "planName",amount_cents AS "amountCents",credits,currency,status,failure_code AS "failureCode",created_at AS "createdAt" FROM payments WHERE user_id=$1 ORDER BY created_at DESC LIMIT 30`, [userId]);
+    return rows.map((row: Parameters<typeof paymentRow>[0]) => paymentRow(row));
   }
-  async checkout(userId: string, planId: string, details: { customAmountCents?: number; email?: string; firstName: string; lastName: string; addressLine1: string; city: string; countryCode: string; postalCode: string }) {
-    const key = this.config.get<string>('WEMOPAY_API_KEY');
-    const apiUrl = this.config.get<string>('WEMOPAY_API_URL');
-    if (!key || !apiUrl || !this.config.get('WEMOPAY_SIGNING_KEY')) throw new ServiceUnavailableException('Online payments are temporarily unavailable. Please try again later.');
-    const plan = planId === 'custom'
-      ? quoteCustomPackage(details.customAmountCents)
-      : (await this.db.query('SELECT * FROM plans WHERE id=$1', [planId]))[0];
-    if (!plan || plan.monthly_cents <= 0 || plan.credits <= 0) throw new BadRequestException('Choose a paid credit package');
+  /** Custom credits: limits and the package discount steps, so the browser shows the price the server charges */
+  async customPackage() {
+    return { ...CUSTOM_PACKAGE, tiers: tiersFrom(await this.db.query('SELECT id,name,credits,monthly_cents FROM plans')) };
+  }
+  /** Billing details edited on the Account page; checkout saves them the same way */
+  async saveProfile(userId: string, details: BillingDetails) {
     const [user] = await this.db.query('SELECT email FROM users WHERE id=$1', [userId]);
     if (!user) throw new NotFoundException('Account not found');
-    const email = (details.email ?? user.email).trim();
+    const billing = this.cleanDetails(details, details.email ?? user.email);
+    await this.db.query(`INSERT INTO billing_profiles(user_id,details) VALUES($1,$2::jsonb)
+      ON CONFLICT(user_id) DO UPDATE SET details=EXCLUDED.details,updated_at=now()`, [userId, JSON.stringify(billing)]);
+    return { details: billing };
+  }
+  private cleanDetails(details: BillingDetails, email: string) {
+    email = email.trim();
     if (!isEmail(email) || /\.(local|localhost|test|invalid|example|internal|lan)$/i.test(email)) {
       throw new BadRequestException('Enter a valid payment email address. Addresses ending in .local or other test-only domains cannot be used for payment. Your sign-in email will stay the same.');
     }
@@ -59,11 +95,29 @@ export class PaymentsService {
       countryCode: details.countryCode.trim().toUpperCase(), postalCode: details.postalCode.trim(),
     };
     if (Object.values(billing).some(value => !value)) throw new BadRequestException('Complete your billing details');
+    if (BLOCKED_COUNTRIES.includes(billing.countryCode)) throw new BadRequestException(BLOCKED_COUNTRY_MESSAGE);
+    return billing;
+  }
+  async checkout(userId: string, planId: string, details: BillingDetails & { customCredits?: number; waiveWithdrawal?: boolean }) {
+    const key = this.config.get<string>('WEMOPAY_API_KEY');
+    const apiUrl = this.config.get<string>('WEMOPAY_API_URL');
+    if (!key || !apiUrl || !this.config.get('WEMOPAY_SIGNING_KEY')) throw new ServiceUnavailableException('Online payments are temporarily unavailable. Please try again later.');
+    const plans = await this.db.query('SELECT * FROM plans');
+    const plan = planId === 'custom'
+      ? quoteCustomPackage(details?.customCredits, tiersFrom(plans))
+      : plans.find((item: { id: string }) => item.id === planId);
+    if (!plan || plan.monthly_cents <= 0 || plan.credits <= 0) throw new BadRequestException('Choose a paid credit package');
+    if (details.waiveWithdrawal !== true) throw new BadRequestException('Confirm that the credits are added right away and that you lose the right of withdrawal for the credits you use.');
+    const [user] = await this.db.query('SELECT email FROM users WHERE id=$1', [userId]);
+    if (!user) throw new NotFoundException('Account not found');
+    const billing = this.cleanDetails(details, details.email ?? user.email);
+    const { email } = billing;
     await this.db.query(`INSERT INTO billing_profiles(user_id,details) VALUES($1,$2::jsonb)
       ON CONFLICT(user_id) DO UPDATE SET details=EXCLUDED.details,updated_at=now()`, [userId, JSON.stringify(billing)]);
     details = billing;
     const id = randomUUID();
-    await this.db.query(`INSERT INTO payments(id,user_id,plan_id,plan_name,amount_cents,credits) VALUES($1,$2,$3,$4,$5,$6)`, [id,userId,plan.id,plan.name,plan.monthly_cents,plan.credits]);
+    // The waiver is recorded with the order and confirmed in the purchase email (a durable medium)
+    await this.db.query(`INSERT INTO payments(id,user_id,plan_id,plan_name,amount_cents,credits,withdrawal_waiver_at) VALUES($1,$2,$3,$4,$5,$6,now())`, [id,userId,plan.id,plan.name,plan.monthly_cents,plan.credits]);
     const origin = this.config.get<string>('FRONTEND_URL')!.replace(/\/$/, '');
     let result: { id: string; redirectUrl: string };
     try {
@@ -79,7 +133,7 @@ export class PaymentsService {
         const fields: string[] = Array.isArray(error.errors) ? error.errors.map((item: { field?: unknown }) => typeof item.field === 'string' ? item.field : '').filter(Boolean) : [];
         this.logger.warn(`Checkout ${id}: provider HTTP ${response.status}; invalid fields: ${fields.filter(field => /^[a-zA-Z.]{1,80}$/.test(field)).join(', ') || 'unspecified'}`);
         if ((response.status === 400 || response.status === 422) && fields.length) {
-          await this.db.query("UPDATE payments SET status='failed',updated_at=now() WHERE id=$1 AND status='pending'", [id]);
+          await this.db.query("UPDATE payments SET status='failed',failure_code='checkout_rejected',updated_at=now() WHERE id=$1 AND status='pending'", [id]);
           if (fields.includes('customer.email')) throw new BadRequestException('Wemopay could not accept this payment email. Edit your billing details and enter a valid email address, then try again.');
           const labels: Record<string,string> = { 'customer.firstName':'first name', 'customer.lastName':'last name', 'billingAddress.addressLine1':'billing address', 'billingAddress.city':'city', 'billingAddress.countryCode':'country code', 'billingAddress.postalCode':'postal code' };
           const names = fields.map(field => labels[field]).filter(Boolean);
@@ -125,7 +179,8 @@ export class PaymentsService {
         await tx.query('UPDATE users SET credit_balance=credit_balance+$2,credit_value_usd=credit_value_usd+$3::numeric/100 WHERE id=$1', [order.user_id,order.credits,order.amount_cents]);
       }
       const reason = status === 'completed' ? null : providerReason(p);
-      await tx.query('UPDATE payments SET status=$2,provider_id=$3,failure_reason=$4,updated_at=now() WHERE id=$1', [order.id,status,p.id,reason]);
+      const code = status === 'failed' ? 'declined' : status === 'cancelled' ? 'cancelled' : null;
+      await tx.query('UPDATE payments SET status=$2,provider_id=$3,failure_reason=$4,failure_code=$5,updated_at=now() WHERE id=$1', [order.id,status,p.id,reason,code]);
       if (status !== 'completed')
         await tx.query(`INSERT INTO email_outbox(kind,user_id,payload) VALUES('payment_failed',$1,$2::jsonb) ON CONFLICT DO NOTHING`, [order.user_id, JSON.stringify({ paymentId: order.id })]);
       return { received: true };

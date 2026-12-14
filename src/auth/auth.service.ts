@@ -5,6 +5,7 @@ import {
   timingSafeEqual,
 } from 'node:crypto';
 import {
+  BadRequestException,
   ConflictException,
   Injectable,
   UnauthorizedException,
@@ -120,9 +121,35 @@ export class AuthService {
       return this.issueTokens(session.userId, client, undefined, undefined, session.id);
     }
 
+    // A session from before a password change ended with that change: another device simply
+    // has to sign in again. Treating it as theft would also sign out the device that changed the password.
+    const [owner] = await this.db.query('SELECT password_changed_at FROM users WHERE id=$1', [session.userId]);
+    if (owner?.password_changed_at && session.createdAt < new Date(owner.password_changed_at)) throw invalid;
+
     // Повторное использование давно отозванного токена — вероятная кража. Гасим все сессии.
     await this.revokeAllSessions(session.userId);
     throw invalid;
+  }
+
+  /**
+   * Password change from the Account page. Every session ends, including other devices;
+   * this device gets a fresh session so the customer stays signed in. A notice goes to the account email.
+   */
+  async changePassword(userId: string, currentPassword: string, newPassword: string, client: ClientInfo): Promise<AuthTokens> {
+    if (currentPassword === newPassword)
+      throw new BadRequestException('Choose a new password that is different from the current one');
+    const passwordHash = await argon2.hash(newPassword);
+    await this.db.transaction(async tx => {
+      const [user] = await tx.query('SELECT password_hash FROM users WHERE id=$1 AND closed_at IS NULL FOR UPDATE', [userId]);
+      if (!user) throw new UnauthorizedException('Your session is invalid. Please sign in again');
+      if (!(await argon2.verify(user.password_hash, currentPassword)))
+        throw new BadRequestException('Current password is incorrect');
+      await tx.query('UPDATE users SET password_hash=$2,password_changed_at=clock_timestamp(),updated_at=now() WHERE id=$1', [userId, passwordHash]);
+      await tx.query('UPDATE refresh_tokens SET revoked_at=now(),replaced_by_id=NULL WHERE user_id=$1 AND revoked_at IS NULL', [userId]);
+      await tx.query("UPDATE password_resets SET used_at=now() WHERE user_id=$1 AND used_at IS NULL", [userId]);
+      await tx.query("INSERT INTO email_outbox(kind,user_id,payload) SELECT 'password_changed',id,jsonb_build_object('changedAt',password_changed_at) FROM users WHERE id=$1", [userId]);
+    });
+    return this.issueTokens(userId, client, undefined, passwordHash);
   }
 
   async logout(sessionId: string): Promise<void> {

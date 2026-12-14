@@ -25,6 +25,10 @@ export class ImageService {
     if (buffer.byteLength > MAX_INPUT_BYTES) {
       throw new BadRequestException('File is larger than 10 MB');
     }
+    // The declared type comes from the file name: check the bytes, so a renamed text file is refused
+    const format = await sharp(buffer).metadata().then(meta => meta.format, () => undefined);
+    if (!format || !['jpeg', 'png', 'webp'].includes(format))
+      throw new BadRequestException('This file is not a valid image.');
 
     const normalized = await sharp(buffer)
       .rotate() // учитываем EXIF-поворот с телефона
@@ -35,7 +39,9 @@ export class ImageService {
         withoutEnlargement: true,
       })
       .jpeg({ quality: 90 })
-      .toBuffer();
+      .toBuffer()
+      // A damaged file can pass the header check and fail while decoding
+      .catch(() => { throw new BadRequestException('This file is not a valid image.'); });
 
     return `data:image/jpeg;base64,${normalized.toString('base64')}`;
   }
@@ -45,9 +51,11 @@ export class ImageService {
     buffer: Buffer,
     width: number,
     height: number,
+    /** contain: whole image on white fields (marketplace cards); cover: cropped to the chosen aspect ratio */
+    fit: 'contain' | 'cover' = 'contain',
   ): Promise<DecodedImage> {
     const output = await sharp(buffer)
-      .resize({ width, height, fit: 'contain', background: '#ffffff' })
+      .resize({ width, height, fit, background: '#ffffff' })
       .jpeg({ quality: 92 })
       .toBuffer();
     return { buffer: output, mimeType: 'image/jpeg' };

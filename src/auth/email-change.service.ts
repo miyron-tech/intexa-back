@@ -86,6 +86,12 @@ export class EmailChangeService {
           "UPDATE email_outbox SET status='failed',payload='{}',last_error='Email changed' WHERE user_id=$1 AND kind IN ('email_verification','email_change_confirm') AND status='pending'",
           [change.user_id],
         );
+        // The previous address learns that the change happened, not only that it was requested
+        await tx.query(
+          `INSERT INTO email_outbox(kind,user_id,payload) VALUES('email_changed',$1,
+             jsonb_build_object('to',$2::text,'oldEmail',$2::text,'newEmail',$3::text,'changedAt',now()))`,
+          [change.user_id, change.old_email, change.new_email],
+        );
         return change.new_email as string;
       })
       .catch((error: unknown) => {

@@ -1,4 +1,5 @@
 import { AccountModule } from './account/account.module.js';
+import { ContactModule } from './contact/contact.module.js';
 import { AdminModule } from './admin/admin.module.js';
 import { PaymentsModule } from './payments/payments.module.js';
 import { Module } from '@nestjs/common';
@@ -31,6 +32,7 @@ import { UsersModule } from './users/users.module.js';
     GenerationModule,
     AdminModule,
     AccountModule,
+    ContactModule,
     PaymentsModule,
     MailModule,
     NotificationsModule,

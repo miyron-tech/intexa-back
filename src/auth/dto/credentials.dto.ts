@@ -44,6 +44,16 @@ export class ResetPasswordDto {
   @IsString() @MinLength(8) @MaxLength(128)
   @Matches(/[A-Za-zА-Яа-яЁё]/) @Matches(/\d/) password: string;
 }
+export class ChangePasswordDto {
+  @IsString() @MinLength(1) @MaxLength(128) currentPassword: string;
+
+  @IsString()
+  @MinLength(8, { message: 'Password must be at least 8 characters' })
+  @MaxLength(128, { message: 'Password must be no more than 128 characters' })
+  @Matches(/[A-Za-zА-Яа-яЁё]/, { message: 'Password must include a letter' })
+  @Matches(/\d/, { message: 'Password must include a number' })
+  newPassword: string;
+}
 export class EmailTokenDto {
   @IsString() @Matches(/^[A-Za-z0-9_-]{43}$/) token: string;
 }

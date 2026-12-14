@@ -16,7 +16,7 @@ const LEASE = '2 minutes';
 const TIMEOUT_MS = 8_000;
 const TIME_ZONE = 'Europe/Vilnius';
 
-type Event = 'registration' | 'payment' | 'order_email_failed' | 'account_closed' | 'payment_after_closure';
+type Event = 'registration' | 'payment' | 'order_email_failed' | 'account_closed' | 'payment_after_closure' | 'contact_message';
 
 interface OutboxRow {
   id: string;
@@ -57,7 +57,7 @@ function lines(event: Event, p: Record<string, any>): string[] {
     case 'payment':
       return [
         '✅ Оплата получена, кредиты начислены',
-        `Заказ: #${orderNumber(p.topUpId, new Date(p.at))}`,
+        `Заказ: #${p.paymentId ? orderNumber(p.paymentId, new Date(p.paymentAt)) : orderNumber(p.topUpId, new Date(p.at))}`,
         `Пакет: ${p.plan ?? 'Произвольное пополнение'} · ${num(p.credits)} кредитов`,
         `Сумма: ${usd(p.amountCents)}`,
         `Клиент: ${p.email}`,
@@ -90,6 +90,15 @@ function lines(event: Event, p: Record<string, any>): string[] {
               `Платежи Wemopay: ${p.providerPaymentIds?.length ? p.providerPaymentIds.join(', ') : 'нет — оплата была через поддержку'}`,
             ]
           : []),
+        `Время: ${when(p.at)}`,
+      ];
+    case 'contact_message':
+      return [
+        '✉️ Сообщение с формы Contact — ответить в течение 2 рабочих дней',
+        `Номер: ${p.reference}`,
+        `Тема: ${p.topic}`,
+        `От: ${p.name} · ${p.email}${p.hasAccount ? ' (есть аккаунт)' : ''}`,
+        'Текст — в письме на support@intexa-ai.com',
         `Время: ${when(p.at)}`,
       ];
     case 'payment_after_closure':

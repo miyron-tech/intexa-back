@@ -4,8 +4,7 @@ import { ExtendVideoDto } from './dto/extend-video.dto.js';
 import { VideoContinuationService } from './video-continuation.service.js';
 import { createHash } from 'node:crypto';
 import { BillingService } from './billing.service.js';
-import { IMAGE_CREDITS, publicService, quoteCredits, VIDEO_CREDITS } from './credit-pricing.js';
-import { SWAP_RATES } from './character-swap.service.js';
+import { publicPricing, publicService, quoteCredits } from './credit-pricing.js';
 import { Public } from '../auth/decorators/public.decorator.js';
 import {
   BadRequestException,
@@ -74,7 +73,7 @@ export class GenerationController {
 
   @Public() @Get('pricing')
   pricing() {
-    return { imageCredits: IMAGE_CREDITS, videoCreditsPerSecond: VIDEO_CREDITS };
+    return publicPricing(getService('video_ad'));
   }
 
   @Get('catalog')
@@ -147,7 +146,8 @@ export class GenerationController {
   ) {
     const service = getService(dto.service);
     if (!service) throw new NotFoundException('Service not found');
-    if (!getPreset(service, dto.preset))
+    const preset = getPreset(service, dto.preset);
+    if (!preset)
       throw new BadRequestException('Unknown preset');
 
     if (service.id === 'video_ad' && dto.preset === 'custom' && !dto.description?.trim()) {
@@ -155,9 +155,9 @@ export class GenerationController {
     }
 
     const inputs = dto.inputs ?? [];
-    if (inputs.length < service.inputImages.min) {
+    if (inputs.length < service.inputImages.min || (preset.requiresImage && !inputs.length)) {
       throw new BadRequestException(
-        `Upload at least ${service.inputImages.min} photo(s)`,
+        service.inputImages.max === 1 ? 'Add a product photo to use this mode.' : `Upload at least ${Math.max(1, service.inputImages.min)} photo(s)`,
       );
     }
     if (inputs.length > service.inputImages.max) {

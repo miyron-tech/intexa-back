@@ -156,6 +156,8 @@ export class OpenRouterClient {
     prompt: string,
     referenceImages: string[] = [],
     report?: UsageReporter,
+    /** e.g. "16:9": the model draws in this shape instead of being cropped afterwards */
+    aspectRatio?: string,
   ): Promise<ImageResult> {
     await this.screen(prompt, referenceImages);
     const content: ChatContentPart[] = [{ type: 'text', text: prompt }];
@@ -175,6 +177,7 @@ export class OpenRouterClient {
           model,
           modalities: ['image', 'text'],
           messages: [{ role: 'user', content }],
+          ...(aspectRatio ? { image_config: { aspect_ratio: aspectRatio } } : {}),
         }),
       },
       TIMEOUTS_MS.image,

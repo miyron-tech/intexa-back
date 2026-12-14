@@ -12,7 +12,7 @@ import { Throttle } from '@nestjs/throttler';
 import { toUserResponse } from '../users/user.response.js';
 import { UsersService } from '../users/users.service.js';
 import { PasswordResetService } from './password-reset.service.js';
-import { ChangeEmailDto, EmailTokenDto, ForgotPasswordDto, ResetPasswordDto } from './dto/credentials.dto.js';
+import { ChangeEmailDto, ChangePasswordDto, EmailTokenDto, ForgotPasswordDto, ResetPasswordDto } from './dto/credentials.dto.js';
 import { EmailChangeService } from './email-change.service.js';
 import { EmailVerificationService } from './email-verification.service.js';
 import { AuthService } from './auth.service.js';
@@ -64,6 +64,17 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   changeEmail(@CurrentUser() current: AccessTokenPayload, @Body() dto: ChangeEmailDto) {
     return this.emailChange.request(current.sub, dto.newEmail, dto.password);
+  }
+
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  @Post('change-password')
+  @HttpCode(HttpStatus.OK)
+  async changePassword(
+    @CurrentUser() current: AccessTokenPayload,
+    @Body() dto: ChangePasswordDto,
+    @Headers('user-agent') userAgent?: string,
+  ) {
+    return { tokens: await this.auth.changePassword(current.sub, dto.currentPassword, dto.newPassword, { userAgent }) };
   }
 
   @Public()

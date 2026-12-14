@@ -102,11 +102,11 @@ try {
   await assert.rejects(auth.login(email, password, {}), /Incorrect/);
   await auth.register(email, 'Again123!', {}); // the address is free again
 
-  // Closure email: refund amount, card, 3–7 days and the latest date
+  // Closure email: refund amount, card, within 14 days and the latest date
   const [closedRow] = await db.query("SELECT * FROM email_outbox WHERE kind='account_closed' AND user_id=$1", [user.id]);
   const { eml, payload } = await send(closedRow);
   assert(eml.includes(`To: ${email}`) && eml.includes('Subject: Your intexa-ai.com account is closed: $19.00 refund'));
-  assert(eml.includes('$19.00') && eml.includes('1,030') && eml.includes('3–7 days') && eml.includes('The card you paid with'));
+  assert(eml.includes('$19.00') && eml.includes('1,030') && eml.includes('Within 14 days') && eml.includes('The card you paid with'));
   assert(/by \d{1,2} \w+ \d{4}/.test(eml), 'latest refund date');
   assert(!eml.includes('Reason for closure'));
   assert.equal(payload.to, undefined, 'address wiped after sending');
@@ -145,7 +145,7 @@ try {
   const [adminAlert] = await db.query("SELECT payload FROM telegram_outbox WHERE event='account_closed' AND payload->>'closedBy'='admin'");
   assert.equal(adminAlert.payload.adminEmail, 'admin@example.invalid');
 
-  console.log('PASS account closure: refund quote, password + active-job checks, data deletion with accounting kept, files removed, sessions dead, email freed, closure email (refund, 3–7 days, date), team alert, late payment, admin reason + audit + email');
+  console.log('PASS account closure: refund quote, password + active-job checks, data deletion with accounting kept, files removed, sessions dead, email freed, closure email (refund, within 14 days, date), team alert, late payment, admin reason + audit + email');
 } finally {
   if (db.isInitialized) await db.destroy();
   await control.query(`DROP SCHEMA "${schema}" CASCADE`);

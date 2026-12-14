@@ -24,6 +24,14 @@ const MAX_CONCURRENT = 2;
 const VIDEO_POLL_INTERVAL_MS = 10_000;
 const VIDEO_TIMEOUT_MS = 10 * 60_000;
 
+/** Composition directions for distinct A/B variants */
+const VARIANT_DIRECTIONS = [
+  'close-up framing, the subject fills most of the frame',
+  'wide framing with generous negative space',
+  'high-angle view from above',
+  'low-angle view with a dramatic perspective',
+];
+
 const PROMPT_SYSTEM =
   'You turn short product descriptions, written in any language, into English prompts for an image or video generation model. ' +
   'Answer with the prompt only: one paragraph, concrete visual nouns, no preamble, no quotes, no markdown.';
@@ -160,9 +168,13 @@ export class JobRunnerService implements OnApplicationBootstrap {
     // Один запрос = один вариант: модель возвращает по одной картинке за вызов
     // Wait for every request, including partial failures, so all reported costs are retained.
     const settled = await Promise.allSettled(
-      Array.from({ length: count }, async () => {
-        const report = await this.billing.startUsage(job.id, 'image', model, prompt);
-        return this.openRouter.generateImage(model, prompt, inputs, report);
+      Array.from({ length: count }, async (_, variant) => {
+        // Ad creatives: every variant gets its own composition, so the A/B test compares real alternatives
+        const variantPrompt = service.distinctVariants
+          ? `${prompt}\nVariation ${variant + 1} of ${count}: ${VARIANT_DIRECTIONS[variant % VARIANT_DIRECTIONS.length]}.`
+          : prompt;
+        const report = await this.billing.startUsage(job.id, 'image', model, variantPrompt);
+        return this.openRouter.generateImage(model, variantPrompt, inputs, report, params.aspectRatio);
       }),
     );
     const failed = settled.find(result => result.status === 'rejected');
@@ -188,10 +200,12 @@ export class JobRunnerService implements OnApplicationBootstrap {
         let mimeType = image.mimeType;
 
         if (target) {
+          // Marketplace cards keep the whole product on white fields; a chosen ratio or size is cropped to fit
           const fitted = await this.images.fitTo(
             buffer,
             target.width,
             target.height,
+            target === spec ? 'contain' : 'cover',
           );
           buffer = fitted.buffer;
           mimeType = fitted.mimeType;

@@ -11,7 +11,7 @@ import {
 import { ConfigService } from '@nestjs/config';
 import nodemailer, { type Transporter } from 'nodemailer';
 import { DataSource } from 'typeorm';
-import { orderNumber } from '../common/order-number.js';
+import { contactReference, orderNumber } from '../common/order-number.js';
 import { getService } from '../generation/services.catalog.js';
 import type { Env } from '../config/env.js';
 import { enqueueTelegram } from '../notifications/telegram-outbox.service.js';
@@ -22,6 +22,9 @@ import { PASSWORD_RESET_TTL_MINUTES } from '../auth/password-reset.service.js';
 import {
   accountClosedEmail,
   company,
+  contactCopyEmail,
+  contactReceivedEmail,
+  emailChangedEmail,
   emailChangeConfirmEmail,
   emailChangeNoticeEmail,
   LEGAL_VERSION,
@@ -54,8 +57,12 @@ interface OutboxRow {
     | 'email_change_notice'
     | 'payment_failed'
     | 'credits_refunded'
-    | 'account_closed';
-  user_id: string;
+    | 'account_closed'
+    | 'email_changed'
+    | 'contact_copy'
+    | 'contact_received';
+  /** Null only for contact-form emails sent by a guest */
+  user_id: string | null;
   top_up_id: string | null;
   attempts: number;
   created_at: Date;
@@ -73,6 +80,7 @@ interface OutboxRow {
     jobId?: string;
     credits?: number;
     closureId?: string;
+    messageId?: string;
   };
 }
 
@@ -217,11 +225,12 @@ export class MailOutboxService
 
   private async alertTeam(row: OutboxRow, error: unknown, final: boolean): Promise<void> {
     const [order] = await this.db.query(
-      'SELECT t.id, t.created_at, u.email FROM top_ups t JOIN users u ON u.id=t.user_id WHERE t.id=$1',
+      `SELECT t.id, t.created_at, u.email, pay.id AS payment_id, pay.created_at AS payment_created_at
+       FROM top_ups t JOIN users u ON u.id=t.user_id LEFT JOIN payments pay ON pay.id=t.request_id WHERE t.id=$1`,
       [row.top_up_id],
     );
     await enqueueTelegram(this.db, 'order_email_failed', {
-      orderId: orderNumber(order.id, new Date(order.created_at)),
+      orderId: order.payment_id ? orderNumber(order.payment_id, new Date(order.payment_created_at)) : orderNumber(order.id, new Date(order.created_at)),
       email: order.email,
       error: String(error),
       attempts: row.attempts,
@@ -249,6 +258,30 @@ export class MailOutboxService
               requestedAt: formatDateTime(new Date(p.requestedAt ?? row.created_at)),
             });
       return { to: p.to, email, attachments: [] };
+    }
+    if (row.kind === 'email_changed') {
+      if (!p.to || !p.oldEmail || !p.newEmail) throw new Error('Email change payload is incomplete');
+      return {
+        to: p.to,
+        attachments: [],
+        email: emailChangedEmail({ site, oldEmail: p.oldEmail, newEmail: p.newEmail, changedAt: formatDateTime(new Date(p.changedAt ?? row.created_at)) }),
+      };
+    }
+    if (row.kind === 'contact_copy' || row.kind === 'contact_received') {
+      const [m] = await this.db.query('SELECT * FROM contact_messages WHERE id=$1', [p.messageId]);
+      if (!m) throw new Error('Contact message not found');
+      const data = {
+        site,
+        reference: contactReference(m.id),
+        name: m.name,
+        email: m.email,
+        topic: m.topic,
+        message: m.message,
+        receivedAt: formatDateTime(new Date(m.created_at)),
+      };
+      return row.kind === 'contact_copy'
+        ? { to: m.email as string, attachments: [], email: contactCopyEmail(data) }
+        : { to: company.email, attachments: [], email: contactReceivedEmail(data) };
     }
     if (row.kind === 'account_closed') {
       const [c] = await this.db.query('SELECT * FROM account_closures WHERE id=$1', [p.closureId]);
@@ -330,23 +363,25 @@ export class MailOutboxService
 
     const [order] = await this.db.query(
       `SELECT t.id, t.amount_cents, t.credits, t.created_at, u.email,
-              (SELECT p.name FROM plans p WHERE p.credits=t.credits AND p.monthly_cents=t.amount_cents LIMIT 1) AS plan
-       FROM top_ups t JOIN users u ON u.id=t.user_id WHERE t.id=$1`,
+              pay.id AS payment_id, pay.created_at AS payment_created_at, pay.withdrawal_waiver_at,
+              coalesce(pay.plan_name, (SELECT p.name FROM plans p WHERE p.credits=t.credits AND p.monthly_cents=t.amount_cents LIMIT 1)) AS plan
+       FROM top_ups t JOIN users u ON u.id=t.user_id LEFT JOIN payments pay ON pay.id=t.request_id WHERE t.id=$1`,
       [row.top_up_id],
     );
     const createdAt = new Date(order.created_at);
     const email: RenderedEmail = orderEmail({
       site,
       email: order.email,
-      orderId: orderNumber(order.id, createdAt),
+      // Card purchases carry the payment number shown in the payment history and in a decline email
+      orderId: order.payment_id ? orderNumber(order.payment_id, new Date(order.payment_created_at)) : orderNumber(order.id, createdAt),
       date: formatDateTime(createdAt),
       withdrawUntil: formatDate(new Date(createdAt.getTime() + 14 * 86_400_000)),
       plan: order.plan ?? 'Credit top-up',
       credits: order.credits,
       price: money(order.amount_cents, 'USD'),
       balance: row.payload.balanceAfter ?? order.credits,
-      // Top-ups are recorded by an administrator after payment is agreed with support
-      method: 'Arranged with support',
+      method: order.payment_id ? 'Card, processed by Wemopay' : 'Credits added by intexa-ai.com',
+      waived: Boolean(order.withdrawal_waiver_at),
     });
     return {
       to: order.email as string,
