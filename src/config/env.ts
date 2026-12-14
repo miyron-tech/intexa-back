@@ -61,6 +61,10 @@ export class Env {
   @IsString()
   OPENROUTER_TEXT_MODEL = 'deepseek/deepseek-v4-flash';
 
+  /** Safety check of prompts and media before each generation: a model that reads text, images and video */
+  @IsString()
+  OPENROUTER_SCREEN_MODEL = 'google/gemini-3.5-flash-lite';
+
   /** Каталог для сгенерированных файлов */
   @IsString()
   STORAGE_DIR = './storage';
