@@ -256,7 +256,8 @@ try {
     get: (key) =>
       key === 'OPENROUTER_API_KEY' ? 'test-key' : 'http://localhost',
   });
-  const images = { describe: async () => ({ width: 1, height: 1 }) };
+  // ratioOf: the video first frame already has the right shape, so it is sent as is
+  const images = { describe: async () => ({ width: 1, height: 1 }), ratioOf: async () => undefined };
   const storage = { save: async () => 'saved-test.png' };
   let calls = 0;
   globalThis.fetch = async () => {

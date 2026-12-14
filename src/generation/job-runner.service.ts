@@ -16,6 +16,7 @@ import {
   getService,
   type ServiceDefinition,
   type VideoModelOption,
+  IMAGE_MODEL,
 } from './services.catalog.js';
 import { StorageService } from './storage.service.js';
 
@@ -345,6 +346,10 @@ export class JobRunnerService implements OnApplicationBootstrap {
       firstFrame=await this.continuation.lastFrame(sourcePath);
     }
 
+    // The customer's photo in another shape would become a first frame with black bars
+    if (firstFrame && !sourcePath)
+      firstFrame = await this.fitFirstFrame(job.id, firstFrame, params.aspectRatio ?? '9:16');
+
     const body: Record<string, unknown> = {
       model: option.model,
       prompt: sourcePath ? `Continue naturally from this first frame. Keep the same subject, setting and lighting. Fill the entire frame, no borders. ${prompt}` : prompt,
@@ -442,6 +447,25 @@ export class JobRunnerService implements OnApplicationBootstrap {
   }
 
   // --- Промпт --------------------------------------------------------------
+
+  /** Extends a photo to the video's aspect ratio (e.g. a square product photo to 16:9); on failure the photo is used as is */
+  private async fitFirstFrame(jobId: string, frame: string, aspectRatio: string): Promise<string> {
+    const [w, h] = aspectRatio.split(':').map(Number);
+    const ratio = await this.images.ratioOf(frame);
+    if (!ratio || !w || !h || Math.abs(Math.log(ratio / (w / h))) < 0.05) return frame;
+    const prompt =
+      `Extend this photo to fill a ${aspectRatio} frame. Keep the product or subject, its shape, colours, text and lighting ` +
+      'exactly as they are and at the same size; continue the background and surface naturally to the new edges. ' +
+      'No borders, no added text, no new objects.';
+    try {
+      const report = await this.billing.startUsage(jobId, 'image', IMAGE_MODEL, prompt);
+      const { images } = await this.openRouter.generateImage(IMAGE_MODEL, prompt, [frame], report, aspectRatio);
+      return images[0] ? `data:${images[0].mimeType};base64,${images[0].buffer.toString('base64')}` : frame;
+    } catch (error) {
+      this.logger.warn(`First frame was not extended for job ${jobId}: ${error instanceof Error ? error.message : error}`);
+      return frame;
+    }
+  }
 
   private async buildPrompt(
     job: GenerationJob,

@@ -82,7 +82,7 @@ export interface ServiceDefinition {
   requiresConsent?: boolean;
 }
 
-const IMAGE_MODEL = 'google/gemini-3.1-flash-lite-image';
+export const IMAGE_MODEL = 'google/gemini-3.1-flash-lite-image';
 
 /** Общий хвост промпта: держит фотореализм и убирает выдуманный текст на картинке */
 export const PHOTO_GUARDRAILS =

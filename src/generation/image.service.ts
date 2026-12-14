@@ -123,6 +123,14 @@ export class ImageService {
   <text x="${x + width / 2}" y="${Math.round(top + height / 2 + size * 0.36)}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="${size}" font-weight="700" fill="#ffffff">${this.escape(text)}</text>`;
   }
 
+  /** width / height of an image sent as a data URL; undefined if it cannot be read */
+  async ratioOf(dataUrl: string): Promise<number | undefined> {
+    const match = /^data:[^;]+;base64,(.+)$/s.exec(dataUrl);
+    if (!match) return undefined;
+    const meta = await sharp(Buffer.from(match[1], 'base64')).metadata().catch(() => undefined);
+    return meta?.width && meta.height ? meta.width / meta.height : undefined;
+  }
+
   async describe(buffer: Buffer): Promise<{ width?: number; height?: number }> {
     const { width, height } = await sharp(buffer).metadata();
     return { width, height };
