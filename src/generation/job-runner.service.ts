@@ -36,6 +36,18 @@ const PROMPT_SYSTEM =
   'You turn short product descriptions, written in any language, into English prompts for an image or video generation model. ' +
   'Answer with the prompt only: one paragraph, concrete visual nouns, no preamble, no quotes, no markdown.';
 
+/** Aspect ratios the image model draws in */
+const MODEL_RATIOS = ['1:1', '2:3', '3:2', '3:4', '4:3', '4:5', '5:4', '9:16', '16:9', '21:9'];
+/** The supported ratio closest to width:height, e.g. 2000×1500 → "4:3" */
+export function closestRatio(width: number, height: number): string {
+  const target = Math.log(width / height);
+  return MODEL_RATIOS.reduce((best, ratio) => {
+    const [w, h] = ratio.split(':').map(Number);
+    const [bw, bh] = best.split(':').map(Number);
+    return Math.abs(Math.log(w / h) - target) < Math.abs(Math.log(bw / bh) - target) ? ratio : best;
+  });
+}
+
 @Injectable()
 export class JobRunnerService implements OnApplicationBootstrap {
   private readonly logger = new Logger(JobRunnerService.name);
@@ -164,6 +176,9 @@ export class JobRunnerService implements OnApplicationBootstrap {
 
     const inputs = params.inputs ?? [];
     const count = Math.min(params.count ?? 1, service.maxOutputs);
+    // Marketplace cards: the model draws in the marketplace's shape, so a 4:3 card is not a square on white fields
+    const marketplace = service.marketplaces?.find((m) => m.id === params.marketplace);
+    const drawRatio = params.aspectRatio ?? (marketplace ? closestRatio(marketplace.width, marketplace.height) : undefined);
 
     // Один запрос = один вариант: модель возвращает по одной картинке за вызов
     // Wait for every request, including partial failures, so all reported costs are retained.
@@ -174,7 +189,7 @@ export class JobRunnerService implements OnApplicationBootstrap {
           ? `${prompt}\nVariation ${variant + 1} of ${count}: ${VARIANT_DIRECTIONS[variant % VARIANT_DIRECTIONS.length]}.`
           : prompt;
         const report = await this.billing.startUsage(job.id, 'image', model, variantPrompt);
-        return this.openRouter.generateImage(model, variantPrompt, inputs, report, params.aspectRatio);
+        return this.openRouter.generateImage(model, variantPrompt, inputs, report, drawRatio);
       }),
     );
     const failed = settled.find(result => result.status === 'rejected');

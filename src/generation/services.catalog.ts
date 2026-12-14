@@ -173,8 +173,9 @@ export const SERVICES: ServiceDefinition[] = [
         title: 'Infographic ready',
         description: 'Clear space at the top for a headline and badge',
         prompt:
-          'Place the product on a clean light gradient background (soft beige to white), product in the lower ' +
-          'two thirds of the frame, empty uncluttered space in the top third for a text overlay. ' +
+          'Place the product on a clean light gradient background (soft beige to white). Keep the top 35% of the frame ' +
+          'completely empty plain background for a headline added later: the whole product, including its cap or top edge, ' +
+          'sits in the lower 60% of the frame. ' +
           PRODUCT_GUARDRAILS,
       },
     ],

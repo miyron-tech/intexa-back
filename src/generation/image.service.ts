@@ -90,8 +90,11 @@ export class ImageService {
       lines.length * titleSize * 1.2 +
       (subtitle ? subtitleSize * 1.6 : 0);
 
+    // A soft fade instead of a solid band: if the product reaches the top, it shows through instead of being cut off
+    const fadeHeight = Math.round(blockHeight * 1.35);
     const svg = `<svg width="${width}" height="${height}" xmlns="http://www.w3.org/2000/svg">
-  <rect x="0" y="0" width="${width}" height="${Math.round(blockHeight)}" fill="#ffffff" fill-opacity="0.92"/>
+  <defs><linearGradient id="fade" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity="0.94"/><stop offset="0.7" stop-color="#ffffff" stop-opacity="0.82"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient></defs>
+  <rect x="0" y="0" width="${width}" height="${fadeHeight}" fill="url(#fade)"/>
   ${lines
     .map(
       (line, index) =>
@@ -100,7 +103,7 @@ export class ImageService {
     .join('\n  ')}
   ${
     subtitle
-      ? `<text x="${padding}" y="${padding + titleSize * (0.95 + lines.length * 1.2) + subtitleSize * 0.4}" font-family="DejaVu Sans, sans-serif" font-size="${subtitleSize}" fill="#5B3DF5">${this.escape(subtitle)}</text>`
+      ? this.badge(padding, padding + titleSize * (lines.length * 1.2) + subtitleSize * 0.5, subtitleSize, subtitle)
       : ''
   }
 </svg>`;
@@ -110,6 +113,14 @@ export class ImageService {
       .jpeg({ quality: 92 })
       .toBuffer();
     return { buffer: output, mimeType: 'image/jpeg' };
+  }
+
+  /** The badge as a filled pill with white text, e.g. "New" or "−30%" */
+  private badge(x: number, top: number, size: number, text: string): string {
+    const height = Math.round(size * 1.7);
+    const width = Math.round(text.length * size * 0.62 + size * 1.6);
+    return `<rect x="${x}" y="${Math.round(top)}" width="${width}" height="${height}" rx="${Math.round(height / 2)}" fill="#E4572E"/>
+  <text x="${x + width / 2}" y="${Math.round(top + height / 2 + size * 0.36)}" text-anchor="middle" font-family="DejaVu Sans, sans-serif" font-size="${size}" font-weight="700" fill="#ffffff">${this.escape(text)}</text>`;
   }
 
   async describe(buffer: Buffer): Promise<{ width?: number; height?: number }> {
