@@ -27,6 +27,7 @@ import { CreateJobDto } from './dto/create-job.dto.js';
 import { GenerationJob } from './entities/generation-job.entity.js';
 import { ImageService } from './image.service.js';
 import { JobRunnerService } from './job-runner.service.js';
+import { blockedMessage, SAFETY_MESSAGES } from './openrouter.client.js';
 import { getPreset, getService, SERVICES } from './services.catalog.js';
 import { StorageService } from './storage.service.js';
 
@@ -45,6 +46,10 @@ export function toJobResponse(job: GenerationJob) {
       ? 'Voice-reference generation requires activation in the provider account. Your credits have been returned.'
       : job.service === 'character_swap' && job.error.includes('AccessDenied.Unpurchased')
       ? 'Character replacement is awaiting service activation. Your reserved credits have been returned. Please try again later.'
+      : SAFETY_MESSAGES.has(job.error)
+      ? job.error
+      : job.error === 'Content could not be approved for generation'
+      ? blockedMessage('')
       : 'We could not complete this generation. Please try again or contact support with the job ID.' : null,
     createdAt: job.createdAt.toISOString(),
     finishedAt: job.finishedAt?.toISOString() ?? null,

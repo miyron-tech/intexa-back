@@ -262,6 +262,9 @@ const BLOCK_MESSAGES: Record<string, string> = {
 const BLOCK_FALLBACK =
   'This request didn’t pass our safety check. Try a clearer product photo or a simpler description without real people.';
 
+/** Safety-check messages that are safe to show the customer as they are */
+export const SAFETY_MESSAGES = new Set([...Object.values(BLOCK_MESSAGES), BLOCK_FALLBACK]);
+
 /** Any reply other than ALLOW blocks; the reason code only picks the wording. */
 export function blockedMessage(verdict: string): string {
   const code = /^BLOCK\W*([A-Z_]+)/.exec(verdict.toUpperCase())?.[1];
